@@ -1,0 +1,64 @@
+# =============================================================================
+# Digital Twin Test Stack
+# =============================================================================
+# This compose file creates an isolated replica of your platform for testing.
+# Customize the services below to match your application architecture.
+#
+# Usage:
+#   PLATFORM_PATH=../your-platform docker compose -f docker-compose.test.yml up -d
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Mock LLM - Simulates an Ollama-compatible LLM backend
+  # ---------------------------------------------------------------------------
+  mock-llm:
+    build: ./mock_llm
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:11434/')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - test-net
+
+  # ---------------------------------------------------------------------------
+  # Your Application Service(s)
+  # ---------------------------------------------------------------------------
+  # Uncomment and customize the services below to match your platform.
+  #
+  # app:
+  #   build:
+  #     context: ${PLATFORM_PATH}
+  #     dockerfile: Dockerfile
+  #   ports:
+  #     - "18080:8080"
+  #   environment:
+  #     - LLM_HOST=http://mock-llm:11434
+  #     - AUTH_SECRET=${AUTH_SECRET:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+  #   depends_on:
+  #     mock-llm:
+  #       condition: service_healthy
+  #   networks:
+  #     - test-net
+  #
+  # gateway:
+  #   build:
+  #     context: ${PLATFORM_PATH}/gateway
+  #     dockerfile: Dockerfile
+  #   ports:
+  #     - "18000:8000"
+  #   environment:
+  #     - LLM_HOST=http://mock-llm:11434
+  #     - API_KEY=${GATEWAY_API_KEY:-test-api-key-change-me}
+  #   depends_on:
+  #     mock-llm:
+  #       condition: service_healthy
+  #   networks:
+  #     - test-net
+
+networks:
+  test-net:
+    driver: bridge

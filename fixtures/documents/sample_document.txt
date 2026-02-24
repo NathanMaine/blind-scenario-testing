@@ -1,0 +1,18 @@
+Sample Document for RAG Testing
+================================
+
+This is a sample document that gets uploaded to the platform's document
+store during the seeding phase. It provides content for the mock LLM to
+reference during retrieval-augmented generation (RAG) tests.
+
+Replace this file with documents relevant to your domain. The framework
+will upload all files in this directory during `make seed`.
+
+Key Topics Covered:
+- Topic A: Description of the first topic area
+- Topic B: Description of the second topic area
+- Topic C: Description of the third topic area
+
+This document is intentionally generic. Your real fixture documents should
+contain domain-specific content that your platform's RAG pipeline can
+retrieve and reference in responses.

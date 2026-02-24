@@ -1,0 +1,24 @@
+{
+  "bootstrap_admin": {
+    "username": "admin",
+    "password": "TestAdminPass14!",
+    "role": "admin"
+  },
+  "test_users": [
+    {
+      "username": "test_viewer",
+      "password": "ViewerPass14chars!",
+      "role": "viewer"
+    },
+    {
+      "username": "test_editor",
+      "password": "EditorPass14chars!",
+      "role": "editor"
+    },
+    {
+      "username": "test_admin2",
+      "password": "Admin2Pass14chars!",
+      "role": "admin"
+    }
+  ]
+}

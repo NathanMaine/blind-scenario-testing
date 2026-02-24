@@ -1,0 +1,75 @@
+# =============================================================================
+# GitHub Actions — Blind Scenario Testing
+# =============================================================================
+# This workflow checks out both your platform repo and this holdout test repo,
+# builds the digital twin stack, seeds test data, and runs all scenarios.
+#
+# Customize:
+#   1. Replace YOUR_PLATFORM_REPO with your actual platform repo path
+#   2. Adjust Docker service configuration as needed
+#   3. Add any required secrets to your GitHub repo settings
+# =============================================================================
+
+name: Blind Scenario Sweep
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"  # Weekly Monday 6am UTC
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout platform
+        uses: actions/checkout@v4
+        with:
+          repository: YOUR_ORG/YOUR_PLATFORM_REPO
+          path: platform
+          token: ${{ secrets.PLATFORM_TOKEN }}
+
+      - name: Checkout holdout tests
+        uses: actions/checkout@v4
+        with:
+          path: holdout
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: |
+          cd holdout
+          pip install -e ".[dev]" 2>/dev/null || pip install -e .
+          playwright install chromium
+
+      - name: Start digital twin stack
+        run: |
+          cd holdout
+          PLATFORM_PATH=../platform make up
+
+      - name: Seed test data
+        run: |
+          cd holdout
+          make seed
+
+      - name: Run scenario tests
+        run: |
+          cd holdout
+          make test
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: holdout/reports/
+
+      - name: Tear down
+        if: always()
+        run: |
+          cd holdout
+          make down
