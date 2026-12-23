@@ -18,7 +18,7 @@ class TestLoginFlows:
         """Successful login should return an access token."""
         resp = client.post("/api/auth/login", json={
             "username": "admin",
-            "password": "TestAdminPass14!",  # from users.json
+            "password": "DarkFactory14chars!",  # from users.json
         })
         assert resp.status_code == 200
         data = resp.json()

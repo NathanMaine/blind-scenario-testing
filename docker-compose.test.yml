@@ -1,64 +1,102 @@
 # =============================================================================
-# Digital Twin Test Stack
+# Dark Factory — Digital Twin Stack for CMMC Expert Platform v3
 # =============================================================================
-# This compose file creates an isolated replica of your platform for testing.
-# Customize the services below to match your application architecture.
+# Builds the real platform containers and wires the gateway to Gemini 2.5 Pro.
+# The mock LLM is kept as a fallback healthcheck anchor.
 #
 # Usage:
-#   PLATFORM_PATH=../your-platform docker compose -f docker-compose.test.yml up -d
+#   cp .env.example .env   # Configure secrets + PLATFORM_PATH + GEMINI_API_KEY
+#   docker compose -f docker-compose.test.yml up -d --build
 # =============================================================================
 
 services:
   # ---------------------------------------------------------------------------
-  # Mock LLM - Simulates an Ollama-compatible LLM backend
+  # Mock LLM — Ollama-compatible stub (healthcheck anchor)
   # ---------------------------------------------------------------------------
   mock-llm:
     build: ./mock_llm
+    container_name: dark-factory-mock-llm
     ports:
       - "11434:11434"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:11434/')"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+      start_period: 5s
     networks:
       - test-net
 
   # ---------------------------------------------------------------------------
-  # Your Application Service(s)
+  # Governed LLM Gateway — Model-facing layer (port 18000 → 8000)
+  # Configured to route all model aliases to Gemini 2.5 Pro
   # ---------------------------------------------------------------------------
-  # Uncomment and customize the services below to match your platform.
-  #
-  # app:
-  #   build:
-  #     context: ${PLATFORM_PATH}
-  #     dockerfile: Dockerfile
-  #   ports:
-  #     - "18080:8080"
-  #   environment:
-  #     - LLM_HOST=http://mock-llm:11434
-  #     - AUTH_SECRET=${AUTH_SECRET:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
-  #   depends_on:
-  #     mock-llm:
-  #       condition: service_healthy
-  #   networks:
-  #     - test-net
-  #
-  # gateway:
-  #   build:
-  #     context: ${PLATFORM_PATH}/gateway
-  #     dockerfile: Dockerfile
-  #   ports:
-  #     - "18000:8000"
-  #   environment:
-  #     - LLM_HOST=http://mock-llm:11434
-  #     - API_KEY=${GATEWAY_API_KEY:-test-api-key-change-me}
-  #   depends_on:
-  #     mock-llm:
-  #       condition: service_healthy
-  #   networks:
-  #     - test-net
+  gateway:
+    build:
+      context: ${PLATFORM_PATH}/gateway
+      dockerfile: Dockerfile
+    container_name: dark-factory-gateway
+    ports:
+      - "18000:8000"
+    environment:
+      - GATEWAY_CONFIG=config/production.config.json
+      - CUI_GATEWAY_API_KEY=${CUI_GATEWAY_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - CUI_SKIP_FDE_CHECK=true
+    volumes:
+      # Overlay the gateway config with our Gemini-pointed version
+      - ./gateway-test-config.json:/app/config/production.config.json
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+    networks:
+      - test-net
+    depends_on:
+      mock-llm:
+        condition: service_healthy
 
+  # ---------------------------------------------------------------------------
+  # CUI Orchestrator — User-facing layer (port 18080 → 8080)
+  # Browser → JWT Auth → Presidio PII → RAG → Gateway
+  # ---------------------------------------------------------------------------
+  orchestrator:
+    build:
+      context: ${PLATFORM_PATH}/orchestrator
+      dockerfile: Dockerfile
+    container_name: dark-factory-orchestrator
+    ports:
+      - "18080:8080"
+    environment:
+      - CUI_AUTH_SECRET=${CUI_AUTH_SECRET}
+      - CUI_GATEWAY_API_KEY=${CUI_GATEWAY_API_KEY}
+      - CUI_BOOTSTRAP_ADMIN_PASSWORD=${CUI_BOOTSTRAP_ADMIN_PASSWORD:-DarkFactory14chars!}
+      - CUI_GATEWAY_URL=http://gateway:8000
+      - CUI_DATA_DIR=/app/data
+      - CUI_SKIP_FDE_CHECK=true
+      - CUI_SKIP_DB_ENCRYPTION=true
+      - CUI_SKIP_AUDIT_ENCRYPTION=true
+      - CUI_SKIP_CHROMADB_ENCRYPTION=true
+    volumes:
+      - ./patches/main.py:/app/app/main.py:ro
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /app/data/db /app/data/audit_logs /app/data/vector_store
+        chown -R cui:cui /app/data
+        pip install --quiet 'bcrypt==4.0.1' 2>/dev/null
+        exec su -s /bin/sh cui -c 'python -m uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1 --no-access-log'
+    depends_on:
+      gateway:
+        condition: service_healthy
+    networks:
+      - test-net
+
+# Network — NOT internal (gateway needs to reach Gemini API over internet)
 networks:
   test-net:
     driver: bridge

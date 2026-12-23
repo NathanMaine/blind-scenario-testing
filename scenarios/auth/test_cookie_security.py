@@ -16,7 +16,7 @@ class TestCookieSecurity:
         """Auth cookie should have HttpOnly flag to prevent XSS theft."""
         resp = client.post("/api/auth/login", json={
             "username": "admin",
-            "password": "TestAdminPass14!",
+            "password": "DarkFactory14chars!",
         })
         assert resp.status_code == 200
         cookies = resp.headers.get("set-cookie", "")
@@ -27,7 +27,7 @@ class TestCookieSecurity:
         """Auth cookie should have SameSite attribute for CSRF protection."""
         resp = client.post("/api/auth/login", json={
             "username": "admin",
-            "password": "TestAdminPass14!",
+            "password": "DarkFactory14chars!",
         })
         assert resp.status_code == 200
         cookies = resp.headers.get("set-cookie", "")
@@ -38,7 +38,7 @@ class TestCookieSecurity:
         """Auth cookie should have Secure flag (may be absent in local dev)."""
         resp = client.post("/api/auth/login", json={
             "username": "admin",
-            "password": "TestAdminPass14!",
+            "password": "DarkFactory14chars!",
         })
         assert resp.status_code == 200
         cookies = resp.headers.get("set-cookie", "")

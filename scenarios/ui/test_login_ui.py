@@ -25,7 +25,7 @@ class TestLoginUI:
         """Valid credentials should navigate past the login screen."""
         # Customize: replace selectors and credentials
         page.fill("#username", "admin")
-        page.fill("#password", "TestAdminPass14!")
+        page.fill("#password", "DarkFactory14chars!")
         page.click("#login-btn")
         page.wait_for_timeout(2000)
         # After login, the login screen should be hidden or a dashboard visible

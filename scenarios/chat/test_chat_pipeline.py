@@ -1,9 +1,12 @@
 """
 Chat Pipeline — Core chat functionality scenarios.
 
-Verifies that the chat endpoint accepts messages, returns structured
-responses, and enforces authentication. Customize the endpoint path
-and response envelope for your platform.
+Adapted for CMMC Expert Platform v3:
+- Endpoint: POST /api/chat
+- Request: {"message": "...", "conversation_id": null, "use_rag": true}
+- Response: {"conversation_id", "response", "sources", "policy_decision"}
+- Max message length: 4096 characters
+- Backed by Gemini 2.5 Pro via governed gateway
 """
 
 import pytest
@@ -17,25 +20,27 @@ class TestChatPipeline:
     def test_simple_message_returns_response(self, client, admin_headers):
         """A valid chat message should return a non-empty response."""
         resp = client.post("/api/chat", json={
-            "message": "Hello, how are you?",
+            "message": "What is CMMC Level 2?",
         }, headers=admin_headers)
+        if resp.status_code == 502:
+            pytest.skip("Gateway unavailable")
         assert resp.status_code == 200
         data = resp.json()
-        # Customize: check for your platform's response field
-        assert data.get("response") or data.get("content") or data.get("message")
+        assert data.get("response"), "Response field is empty"
 
     def test_response_envelope_structure(self, client, admin_headers):
-        """Response should contain expected envelope fields."""
+        """Response should contain expected CMMC platform envelope fields."""
         resp = client.post("/api/chat", json={
-            "message": "What can you help me with?",
+            "message": "What are the NIST 800-171 access control requirements?",
         }, headers=admin_headers)
+        if resp.status_code == 502:
+            pytest.skip("Gateway unavailable")
         assert resp.status_code == 200
         data = resp.json()
-        # Customize: list your expected response envelope fields
-        # Example fields — adjust to match your platform:
-        # assert "conversation_id" in data
-        # assert "response" in data
-        # assert "sources" in data
+        assert "conversation_id" in data
+        assert "response" in data
+        assert "sources" in data
+        assert "policy_decision" in data
 
     def test_no_auth_rejected(self, client):
         """Chat without authentication should return 401."""
@@ -51,11 +56,11 @@ class TestInputValidation:
         resp = client.post("/api/chat", json={
             "message": "",
         }, headers=admin_headers)
-        assert resp.status_code in (400, 422)
+        assert resp.status_code == 422
 
     def test_oversized_message_rejected(self, client, admin_headers):
-        """Extremely long messages should be rejected."""
+        """Messages over 4096 characters should be rejected."""
         resp = client.post("/api/chat", json={
-            "message": "x" * 50_000,
+            "message": "x" * 5000,
         }, headers=admin_headers)
-        assert resp.status_code in (400, 413, 422)
+        assert resp.status_code == 422
