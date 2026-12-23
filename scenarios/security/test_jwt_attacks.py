@@ -84,13 +84,10 @@ class TestAlgorithmConfusion:
 class TestTokenManipulation:
     """Direct token field tampering."""
 
-    def test_modified_role_claim_rejected(self, client):
+    def test_modified_role_claim_rejected(self, client, viewer_credentials):
         """Changing the role claim in a token should invalidate it."""
         # Login as viewer
-        login_resp = client.post("/api/auth/login", json={
-            "username": "test_viewer",
-            "password": "ViewerPass14chars!",
-        })
+        login_resp = client.post("/api/auth/login", json=viewer_credentials)
         if login_resp.status_code != 200:
             pytest.skip("Could not login as viewer")
         token = login_resp.json()["access_token"]

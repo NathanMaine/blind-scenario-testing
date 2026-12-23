@@ -84,14 +84,10 @@ class TestDocumentIDOR:
 class TestMassAssignment:
     """Mass assignment / parameter pollution attacks."""
 
-    def test_cannot_self_escalate_role(self, client, viewer_headers):
+    def test_cannot_self_escalate_role(self, client, viewer_headers, viewer_credentials):
         """User should not be able to change their own role via API."""
         # Try to update own profile with elevated role
-        resp = client.post("/api/auth/users", json={
-            "username": "test_viewer",
-            "password": "ViewerPass14chars!",
-            "role": "admin",
-        }, headers=viewer_headers)
+        resp = client.post("/api/auth/users", json={**viewer_credentials, "role": "admin"}, headers=viewer_headers)
         # Viewer should not be able to create users at all
         assert resp.status_code == 403
 

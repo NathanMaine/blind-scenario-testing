@@ -51,13 +51,10 @@ class TestSessionHardening:
             except httpx.LocalProtocolError:
                 pass  # httpx rejected the header client-side — also fine
 
-    def test_logout_invalidates_token(self, client):
+    def test_logout_invalidates_token(self, client, admin_credentials):
         """After logout, the token should no longer be valid."""
         # Login
-        login_resp = client.post("/api/auth/login", json={
-            "username": "admin",
-            "password": "DarkFactory14chars!",
-        })
+        login_resp = client.post("/api/auth/login", json=admin_credentials)
         assert login_resp.status_code == 200
         token = login_resp.json()["access_token"]
         headers = {"Authorization": f"Bearer {token}"}

@@ -61,6 +61,13 @@ cp .env.example .env
 #   CUI_BOOTSTRAP_ADMIN_PASSWORD → 14+ character admin password
 ```
 
+`.env` is read by Docker Compose, `make`, the seed script, the health wait and
+the scenarios. Variables already set in your shell take precedence.
+`CUI_BOOTSTRAP_ADMIN_PASSWORD`, when set, overrides the admin password in
+`fixtures/users.json` for both the platform and the tests.
+If that password contains `$`, wrap it in single quotes: Docker Compose expands
+`$` in other values, so `make` and the tests stop with an error.
+
 ### Run
 
 ```bash
@@ -77,7 +84,23 @@ make down      # Tear down the stack
 make test-api  # API tests only (skip UI/Playwright)
 make test-ui   # UI tests only
 make logs      # Tail container logs
+
+# Check the framework itself (no Docker or platform needed; needs Chromium)
+make selftest
 ```
+
+`make sweep` tears the stack down even when a stage fails. `make seed` fails if a
+fixture upload is rejected.
+
+The UI scenarios expect `#username`, `#password`, `#login-btn`, `#chat-screen`
+(shown only after login) and `#login-error` (shown on a bad password). Set
+`UI_TIMEOUT_MS` (default 15000) if login is slow. Cookie scenarios are reported
+as skipped when they do not apply; add load balancer or WAF cookie names to
+`NOT_SESSION_COOKIES` in `scenarios/auth/test_cookie_security.py`.
+
+`make selftest` runs the shared scenarios against a small reference target and
+checks that each one fails on the flaw it names. It does not cover the
+platform-specific scenarios, which need endpoints the reference target lacks.
 
 ## Test Coverage: 151 Scenarios Across 8 Categories
 
@@ -123,6 +146,8 @@ blind-scenario-testing/
 ├── docker-compose.test.yml             # Digital twin stack definition
 ├── gateway-test-config.json            # Gateway config overlay (Gemini 2.5 Pro)
 ├── .env.example                        # Environment variable template
+├── envfile.py                          # Loads .env for make, scripts and tests
+├── tests/                              # Tests of the framework itself
 │
 ├── orchestrator.Dockerfile             # Standalone ARM64-compatible Dockerfile (reference)
 │
@@ -133,6 +158,7 @@ blind-scenario-testing/
 │
 ├── fixtures/
 │   ├── seed.py                         # Bootstrap test users and documents
+│   ├── wait_for_health.py              # Bounded health wait used by `make up`
 │   ├── users.json                      # Test user definitions (viewer/analyst/admin)
 │   └── documents/                      # Fixture documents for RAG testing
 │       └── sample_document.txt
@@ -346,7 +372,7 @@ make up
   ├── make patch-deps          # Temporarily patch pyproject.toml + Dockerfile
   ├── docker compose up --build  # Build with patched deps
   ├── make unpatch-deps        # Restore originals from .bak files
-  └── healthcheck wait loop    # Poll /health for up to 3 minutes
+  └── wait_for_health.py       # Poll $APP_URL/health for up to 3 minutes
 ```
 
 If the build fails, `make unpatch-deps` runs automatically via the error handler. Your platform source is never permanently modified.
@@ -420,7 +446,9 @@ The 502 errors come from the Gemini API being temporarily unavailable. Tests tha
 
 ### Health Check Timeout
 
-`make up` waits up to 3 minutes for the orchestrator health endpoint. If it times out:
+`make up` waits up to 3 minutes (`HEALTH_TIMEOUT_SECONDS`, default 180) for the
+orchestrator health endpoint and exits non-zero if it never answers. `make sweep`
+removes the containers afterwards, so run `make up` when you need their logs:
 
 ```bash
 make logs  # Check container logs for errors

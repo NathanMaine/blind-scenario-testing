@@ -18,7 +18,7 @@ pytestmark = pytest.mark.security
 class TestTimingAttacks:
     """Timing side-channel attacks on authentication."""
 
-    def test_constant_time_login_rejection(self, client):
+    def test_constant_time_login_rejection(self, client, admin_credentials):
         """Login rejection should take similar time for valid vs invalid usernames.
 
         A significant timing difference would reveal which usernames exist
@@ -31,7 +31,7 @@ class TestTimingAttacks:
             # Valid username, wrong password
             start = time.monotonic()
             client.post("/api/auth/login", json={
-                "username": "admin",
+                "username": admin_credentials["username"],
                 "password": "WrongPassword14chars!",
             })
             valid_user_times.append(time.monotonic() - start)
@@ -87,14 +87,11 @@ class TestTimingAttacks:
 class TestTokenPrediction:
     """Token predictability and entropy tests."""
 
-    def test_tokens_are_unique(self, client):
+    def test_tokens_are_unique(self, client, admin_credentials):
         """Multiple login tokens should be unique (no predictable sequence)."""
         tokens = set()
         for _ in range(5):
-            resp = client.post("/api/auth/login", json={
-                "username": "admin",
-                "password": "DarkFactory14chars!",
-            })
+            resp = client.post("/api/auth/login", json=admin_credentials)
             if resp.status_code == 200:
                 token = resp.json().get("access_token", "")
                 assert token not in tokens, "Duplicate token generated"
@@ -105,12 +102,9 @@ class TestTokenPrediction:
                     "Authorization": f"Bearer {resp.json()['access_token']}",
                 })
 
-    def test_token_has_sufficient_entropy(self, client):
+    def test_token_has_sufficient_entropy(self, client, admin_credentials):
         """JWT tokens should have sufficient length/entropy."""
-        resp = client.post("/api/auth/login", json={
-            "username": "admin",
-            "password": "DarkFactory14chars!",
-        })
+        resp = client.post("/api/auth/login", json=admin_credentials)
         if resp.status_code != 200:
             pytest.skip("Login failed")
 

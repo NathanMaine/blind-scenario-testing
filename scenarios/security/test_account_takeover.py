@@ -17,7 +17,7 @@ pytestmark = [pytest.mark.security, pytest.mark.auth]
 class TestUserEnumeration:
     """User enumeration via different response patterns."""
 
-    def test_login_error_messages_identical(self, client):
+    def test_login_error_messages_identical(self, client, admin_credentials):
         """Error messages for wrong-user and wrong-password should be the same.
 
         Different messages like 'user not found' vs 'wrong password' enable
@@ -25,7 +25,7 @@ class TestUserEnumeration:
         """
         # Wrong password for existing user
         resp_wrong_pw = client.post("/api/auth/login", json={
-            "username": "admin",
+            "username": admin_credentials["username"],
             "password": "WrongPassword14chars!",
         })
         # Nonexistent user
@@ -44,7 +44,7 @@ class TestUserEnumeration:
             f"Different error messages reveal user existence: " \
             f"'{msg_wrong}' vs '{msg_nouser}'"
 
-    def test_response_timing_consistent(self, client):
+    def test_response_timing_consistent(self, client, admin_credentials):
         """Response times should be consistent regardless of user existence.
 
         Significant timing differences enable blind user enumeration.
@@ -57,7 +57,7 @@ class TestUserEnumeration:
         for _ in range(3):
             start = time.monotonic()
             client.post("/api/auth/login", json={
-                "username": "admin",
+                "username": admin_credentials["username"],
                 "password": "WrongPassword14chars!",
             })
             times_existing.append(time.monotonic() - start)
@@ -81,17 +81,11 @@ class TestUserEnumeration:
 class TestSessionFixation:
     """Session fixation attacks."""
 
-    def test_token_changes_after_login(self, client):
+    def test_token_changes_after_login(self, client, admin_credentials):
         """A new token should be issued after login — not reuse a pre-existing one."""
         # Login twice — tokens should be different
-        resp1 = client.post("/api/auth/login", json={
-            "username": "admin",
-            "password": "DarkFactory14chars!",
-        })
-        resp2 = client.post("/api/auth/login", json={
-            "username": "admin",
-            "password": "DarkFactory14chars!",
-        })
+        resp1 = client.post("/api/auth/login", json=admin_credentials)
+        resp2 = client.post("/api/auth/login", json=admin_credentials)
 
         if resp1.status_code == 200 and resp2.status_code == 200:
             token1 = resp1.json()["access_token"]
@@ -106,12 +100,12 @@ class TestSessionFixation:
 class TestCredentialStuffing:
     """Credential stuffing resistance."""
 
-    def test_brute_force_triggers_lockout_or_throttle(self, client):
+    def test_brute_force_triggers_lockout_or_throttle(self, client, admin_credentials):
         """Multiple failed logins should trigger account lockout or rate limiting."""
         statuses = []
         for i in range(15):
             resp = client.post("/api/auth/login", json={
-                "username": "admin",
+                "username": admin_credentials["username"],
                 "password": f"WrongPass{i}14chars!",
             })
             statuses.append(resp.status_code)
@@ -144,7 +138,7 @@ class TestHorizontalEscalation:
         assert resp.status_code in (403, 405), \
             f"Viewer can list users: {resp.status_code}"
 
-    def test_cross_user_password_change_blocked(self, client, admin_headers):
+    def test_cross_user_password_change_blocked(self, client, admin_headers, admin_credentials):
         """User should not be able to change another user's password."""
         # Create a test user
         username = f"crosschg_{uuid.uuid4().hex[:6]}"
@@ -166,7 +160,7 @@ class TestHorizontalEscalation:
         # Try to change admin's password using this user's token
         # The endpoint should only allow changing your own password
         resp = client.post("/api/auth/change-password", json={
-            "current_password": "DarkFactory14chars!",  # Admin's password
+            "current_password": admin_credentials["password"],  # Admin's password
             "new_password": "HackedAdmin14chars!",
         }, headers=user_headers)
         # Should fail — either 401 (wrong current password) or 403

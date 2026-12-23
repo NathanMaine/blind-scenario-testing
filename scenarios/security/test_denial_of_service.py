@@ -67,12 +67,12 @@ class TestPayloadBombs:
 class TestSlowloris:
     """Connection exhaustion patterns (lightweight versions)."""
 
-    def test_many_concurrent_auth_attempts(self, client):
+    def test_many_concurrent_auth_attempts(self, client, admin_credentials):
         """Rapid authentication attempts should not crash the server."""
         results = []
         for _ in range(20):
             resp = client.post("/api/auth/login", json={
-                "username": "admin",
+                "username": admin_credentials["username"],
                 "password": "WrongPassword14chars!",
             })
             results.append(resp.status_code)

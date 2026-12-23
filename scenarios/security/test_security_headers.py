@@ -14,10 +14,13 @@ class TestSecurityHeaders:
     """HTTP response header hardening."""
 
     def test_no_cors_wildcard(self, client, admin_headers):
-        """Access-Control-Allow-Origin should not be wildcard (*)."""
-        resp = client.get("/health")
+        """Access-Control-Allow-Origin must not admit an arbitrary origin."""
+        # Many servers send CORS headers only when the request has an Origin.
+        untrusted = "https://untrusted.invalid"
+        resp = client.get("/health", headers={"Origin": untrusted})
         origin = resp.headers.get("access-control-allow-origin", "")
         assert origin != "*", "CORS allows all origins"
+        assert origin != untrusted, "CORS reflects any origin"
 
     def test_content_type_options(self, client, admin_headers):
         """X-Content-Type-Options should be 'nosniff'."""

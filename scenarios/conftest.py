@@ -13,6 +13,10 @@ import os
 import pytest
 import httpx
 
+from envfile import load_env_file
+
+load_env_file()
+
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "..", "fixtures")
 
 
@@ -33,11 +37,18 @@ def _login(client: httpx.Client, username: str, password: str) -> str:
 
 # -- Bootstrap admin fixtures ------------------------------------------------
 
+@pytest.fixture(scope="session")
+def admin_credentials() -> dict:
+    """Login payload for the bootstrap admin."""
+    admin = _load_users()["bootstrap_admin"]
+    # docker-compose.test.yml passes this variable to the platform when it is set.
+    password = os.environ.get("CUI_BOOTSTRAP_ADMIN_PASSWORD") or admin["password"]
+    return {"username": admin["username"], "password": password}
+
+
 @pytest.fixture(scope="module")
-def admin_token(client) -> str:
-    users = _load_users()
-    admin = users["bootstrap_admin"]
-    return _login(client, admin["username"], admin["password"])
+def admin_token(client, admin_credentials) -> str:
+    return _login(client, admin_credentials["username"], admin_credentials["password"])
 
 
 @pytest.fixture(scope="module")
@@ -47,11 +58,16 @@ def admin_headers(admin_token) -> dict:
 
 # -- Viewer fixtures ---------------------------------------------------------
 
-@pytest.fixture(scope="module")
-def viewer_token(client) -> str:
+@pytest.fixture(scope="session")
+def viewer_credentials() -> dict:
     users = _load_users()
     viewer = next(u for u in users["test_users"] if u["role"] == "viewer")
-    return _login(client, viewer["username"], viewer["password"])
+    return {"username": viewer["username"], "password": viewer["password"]}
+
+
+@pytest.fixture(scope="module")
+def viewer_token(client, viewer_credentials) -> str:
+    return _login(client, viewer_credentials["username"], viewer_credentials["password"])
 
 
 @pytest.fixture(scope="module")

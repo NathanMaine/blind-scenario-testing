@@ -19,7 +19,7 @@ cd "$PROJECT_DIR"
 
 cleanup() {
     echo "Tearing down test stack..."
-    make down 2>/dev/null || true
+    make down || echo "WARNING: teardown failed; run 'make down' by hand." >&2
 }
 trap cleanup EXIT
 

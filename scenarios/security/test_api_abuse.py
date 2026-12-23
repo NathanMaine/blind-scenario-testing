@@ -62,12 +62,12 @@ class TestEncodingAttacks:
         )
         assert resp.status_code in (400, 404, 422)
 
-    def test_unicode_normalization_attack(self, client, admin_headers):
+    def test_unicode_normalization_attack(self, client, admin_headers, admin_credentials):
         """Unicode normalization tricks should not bypass validation."""
         # Using fullwidth characters that might normalize to ASCII
         resp = client.post("/api/auth/login", json={
             "username": "\uff41\uff44\uff4d\uff49\uff4e",  # "admin" in fullwidth
-            "password": "DarkFactory14chars!",
+            "password": admin_credentials["password"],
         })
         # Should NOT authenticate as admin
         assert resp.status_code in (401, 422)

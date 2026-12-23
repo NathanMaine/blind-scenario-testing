@@ -18,14 +18,11 @@ pytestmark = pytest.mark.security
 class TestAuthRaceConditions:
     """Race conditions in authentication flows."""
 
-    def test_parallel_login_same_user(self, client):
+    def test_parallel_login_same_user(self, client, admin_credentials):
         """Parallel logins for the same user should all succeed or
         be rate-limited — not create duplicate sessions that bypass limits."""
         def login():
-            return client.post("/api/auth/login", json={
-                "username": "admin",
-                "password": "DarkFactory14chars!",
-            })
+            return client.post("/api/auth/login", json=admin_credentials)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
             futures = [pool.submit(login) for _ in range(10)]
@@ -65,13 +62,10 @@ class TestAuthRaceConditions:
 class TestSessionRaceConditions:
     """Race conditions in session management."""
 
-    def test_parallel_logout_no_crash(self, client):
+    def test_parallel_logout_no_crash(self, client, admin_credentials):
         """Logging out the same session in parallel should not crash."""
         # Login
-        login_resp = client.post("/api/auth/login", json={
-            "username": "admin",
-            "password": "DarkFactory14chars!",
-        })
+        login_resp = client.post("/api/auth/login", json=admin_credentials)
         if login_resp.status_code != 200:
             pytest.skip("Login failed")
         token = login_resp.json()["access_token"]

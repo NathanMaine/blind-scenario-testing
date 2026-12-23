@@ -18,6 +18,12 @@ import sys
 
 import httpx
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from envfile import load_env_file
+
+load_env_file()
+
 APP_URL = os.environ.get("APP_URL", "http://localhost:18080")
 FIXTURES_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -71,7 +77,7 @@ def upload_documents(client: httpx.Client, token: str) -> None:
     headers = {"Authorization": f"Bearer {token}"}
     for filename in os.listdir(docs_dir):
         filepath = os.path.join(docs_dir, filename)
-        if not os.path.isfile(filepath):
+        if filename.startswith(".") or not os.path.isfile(filepath):
             continue
         with open(filepath, "rb") as f:
             resp = client.post(
@@ -79,12 +85,12 @@ def upload_documents(client: httpx.Client, token: str) -> None:
                 files={"file": (filename, f)},
                 headers=headers,
             )
-        if resp.status_code in (200, 201):
-            print(f"  Uploaded '{filename}'")
-        elif resp.status_code == 409:
+        if resp.status_code == 409:
             print(f"  Document '{filename}' already exists — skipping")
+        elif resp.is_success:
+            print(f"  Uploaded '{filename}'")
         else:
-            print(f"  Warning: upload '{filename}' returned {resp.status_code}")
+            raise RuntimeError(f"upload '{filename}' returned {resp.status_code}")
 
 
 def main():
@@ -95,7 +101,9 @@ def main():
     with httpx.Client(base_url=APP_URL, timeout=30.0) as client:
         # 1. Login as bootstrap admin
         print("Logging in as bootstrap admin...")
-        token = login(client, admin["username"], admin["password"])
+        # docker-compose.test.yml passes this variable to the platform when it is set.
+        password = os.environ.get("CUI_BOOTSTRAP_ADMIN_PASSWORD") or admin["password"]
+        token = login(client, admin["username"], password)
 
         # 2. Create test users
         print("Creating test users...")

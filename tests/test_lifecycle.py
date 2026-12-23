@@ -1,0 +1,140 @@
+"""A failed lifecycle stage must fail the command and still tear down."""
+
+import subprocess
+import sys
+
+import pytest
+
+from tests.fake_platform import fixture_users
+from tests.support import copy_repo, make, target_env
+
+pytestmark = pytest.mark.timeout(150)
+
+CLOSED_PORT_URL = "http://127.0.0.1:1"
+PLATFORM_FILES = {
+    "orchestrator/pyproject.toml": 'dependencies = ["sqlcipher3-binary"]\n',
+    "orchestrator/Dockerfile": (
+        "RUN apt-get install libsqlcipher-dev\nRUN python -m spacy download en_core_web_lg\n"
+    ),
+}
+
+
+@pytest.fixture
+def platform_source(tmp_path):
+    root = tmp_path / "platform"
+    (root / "orchestrator").mkdir(parents=True)
+    for name, text in PLATFORM_FILES.items():
+        (root / name).write_text(text)
+    return root
+
+
+def assert_unpatched(root):
+    for name, text in PLATFORM_FILES.items():
+        assert (root / name).read_text() == text, f"{name} left patched"
+
+
+def test_up_fails_when_the_app_never_becomes_healthy(project, docker_log, platform_source):
+    result = make(project, docker_log, "up", CLOSED_PORT_URL, PLATFORM_PATH=str(platform_source))
+    assert_unpatched(platform_source)
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "not healthy" in result.stderr
+    assert "'make up'" in result.stderr  # a failed sweep removes the containers
+
+
+def test_up_succeeds_when_the_app_is_healthy(
+    project, docker_log, start_platform, platform_source,
+):
+    result = make(
+        project, docker_log, "up", start_platform().url, PLATFORM_PATH=str(platform_source),
+    )
+    assert_unpatched(platform_source)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Services ready." in result.stdout
+
+
+def test_sweep_tears_down_when_a_stage_fails(
+    project, docker_log, start_platform, platform_source,
+):
+    users = fixture_users()
+    users["admin"]["password"] = "not-the-fixture-password"
+
+    result = make(
+        project, docker_log, "sweep", start_platform(users=users).url,
+        PLATFORM_PATH=str(platform_source),
+    )
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert " down -v" in docker_log.read_text()
+
+
+@pytest.mark.parametrize("defects, expected_exit", [((), 0), (("upload_500",), 1)])
+def test_seed_exit_code_reflects_upload_outcome(start_platform, project, defects, expected_exit):
+    url = start_platform(*defects).url
+
+    result = subprocess.run(
+        [sys.executable, "fixtures/seed.py"], check=False, cwd=project, env=target_env(url),
+        capture_output=True, text=True, timeout=30,
+    )
+
+    assert result.returncode == expected_exit, result.stdout + result.stderr
+
+
+def test_sweep_passes_end_to_end_against_a_compliant_target(
+    tmp_path, docker_log, start_platform, platform_source,
+):
+    project = copy_repo(tmp_path / "core", core_only=True)
+
+    result = make(
+        project, docker_log, "sweep", start_platform().url, PLATFORM_PATH=str(platform_source),
+    )
+    assert_unpatched(platform_source)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "33 passed, 1 skipped" in result.stdout
+    assert (project / "reports" / "results.xml").exists()
+    assert " down -v" in docker_log.read_text()
+
+
+def test_seed_ignores_hidden_files_in_the_documents_folder(start_platform, project):
+    (project / "fixtures" / "documents" / ".DS_Store").write_bytes(b"finder metadata")
+
+    result = subprocess.run(
+        [sys.executable, "fixtures/seed.py"], check=False, cwd=project,
+        env=target_env(start_platform("reject_hidden_files").url),
+        capture_output=True, text=True, timeout=30,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_up_patches_and_restores_a_platform_path_containing_spaces(
+    tmp_path, project, docker_log, start_platform, platform_source,
+):
+    spaced = tmp_path / "cmmc project" / "platform"
+    spaced.parent.mkdir()
+    platform_source.rename(spaced)
+    (project / ".env").write_text(f'PLATFORM_PATH="{spaced}"\n')
+    # Record what the image build would see.
+    stub = docker_log.parent / "stubs" / "docker"
+    stub.write_text(
+        '#!/bin/sh\ncat "$PLATFORM_PATH/orchestrator/pyproject.toml" >> "$DOCKER_LOG"\n'
+    )
+
+    result = make(project, docker_log, "up", start_platform().url)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '"sqlcipher3"' in docker_log.read_text(), "build saw the unpatched file"
+    assert_unpatched(spaced)
+
+
+def test_up_fails_early_when_platform_path_is_wrong(tmp_path, project, docker_log, start_platform):
+    result = make(
+        project, docker_log, "up", start_platform().url,
+        PLATFORM_PATH=str(tmp_path / "nowhere"),
+    )
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "PLATFORM_PATH" in result.stderr
+    assert " up " not in docker_log.read_text()
