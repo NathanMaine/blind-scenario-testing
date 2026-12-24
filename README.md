@@ -59,7 +59,18 @@ cp .env.example .env
 #   PLATFORM_PATH  → path to your platform source
 #   GEMINI_API_KEY → your Google AI key (optional — mock LLM used if empty)
 #   CUI_BOOTSTRAP_ADMIN_PASSWORD → 14+ character admin password
+#   CUI_GATEWAY_API_KEY → shared key between orchestrator and gateway
+
+# Configure the gateway. The copy is ignored by git.
+cp gateway-test-config.example.json gateway-test-config.json
+# Print the SHA-256 of CUI_GATEWAY_API_KEY, then paste it into
+# gateway-test-config.json in place of REPLACE_WITH_SHA256_OF_CUI_GATEWAY_API_KEY
+python3 -c 'import envfile, hashlib, os; envfile.load_env_file(); print(hashlib.sha256(os.environ["CUI_GATEWAY_API_KEY"].encode()).hexdigest())'
 ```
+
+`make up` stops if that file is missing or still holds the placeholder. If you ran
+`docker compose up` without it, Docker created an empty folder with that name:
+remove the folder before copying the example.
 
 `.env` is read by Docker Compose, `make`, the seed script, the health wait and
 the scenarios. Variables already set in your shell take precedence.
@@ -144,7 +155,7 @@ blind-scenario-testing/
 ├── pyproject.toml                      # Dependencies
 ├── Makefile                            # Lifecycle targets (up/seed/test/down/sweep)
 ├── docker-compose.test.yml             # Digital twin stack definition
-├── gateway-test-config.json            # Gateway config overlay (Gemini 2.5 Pro)
+├── gateway-test-config.example.json    # Gateway config template (Gemini 2.5 Pro)
 ├── .env.example                        # Environment variable template
 ├── envfile.py                          # Loads .env for make, scripts and tests
 ├── tests/                              # Tests of the framework itself
@@ -303,7 +314,8 @@ Edit `mock_llm/responses.py` with domain-specific keyword/response pairs.
 
 ### Step 5: Point Gateway at Your LLM
 
-Edit `gateway-test-config.json` to configure your LLM provider:
+Edit your `gateway-test-config.json` (copied from the example during Setup) to
+configure your LLM provider:
 
 ```json
 {

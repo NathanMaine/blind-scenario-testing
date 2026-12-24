@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -188,3 +189,14 @@ def test_compose_stack_runs_the_platforms_own_code():
     compose = (REPO / "docker-compose.test.yml").read_text()
 
     assert ":/app/app" not in compose
+
+
+def test_gateway_config_placeholder_holds_no_key_hash():
+    example = (REPO / "gateway-test-config.example.json").read_text()
+
+    assert json.loads(example)["auth"]["api_keys"]["orchestrator"].startswith("REPLACE_WITH")
+    assert not re.search(r"[0-9a-fA-F]{64}", example)
+
+
+def test_filled_gateway_config_cannot_be_committed_by_accident():
+    assert "gateway-test-config.json" in (REPO / ".gitignore").read_text().splitlines()

@@ -34,7 +34,7 @@ def copy_repo(destination: Path, core_only: bool = False) -> Path:
     """Copy the framework without VCS data, secrets, environments or outputs."""
     skip = shutil.ignore_patterns(
         ".git", ".venv", ".env*", "reports", "build", "dist", "node_modules",
-        "__pycache__", ".pytest_cache", "*.egg-info",
+        "__pycache__", ".pytest_cache", "*.egg-info", "gateway-test-config.json",
     )
     core = [REPO / path for path in [*CORE_SCENARIOS, "scenarios/ui"]]
 
@@ -55,6 +55,12 @@ def copy_repo(destination: Path, core_only: bool = False) -> Path:
 
     shutil.copytree(REPO, destination, ignore=ignore)
     return destination
+
+
+def configure_gateway(project: Path) -> Path:
+    """Stand in for the filled-in gateway config that `make up` requires."""
+    (project / "gateway-test-config.json").write_text("{}\n")
+    return project
 
 
 def target_env(url: str, **extra: str) -> dict:

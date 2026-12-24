@@ -1,4 +1,4 @@
-.PHONY: up seed test test-api test-ui down sweep selftest clean help patch-deps unpatch-deps
+.PHONY: check-config up seed test test-api test-ui down sweep selftest clean help patch-deps unpatch-deps
 
 # Shell and command-line values win over .env. Compose, the seed script and the
 # tests read .env themselves; only PLATFORM_PATH is needed by make.
@@ -44,7 +44,13 @@ unpatch-deps: ## Restore original platform deps
 		echo "Restored Dockerfile"; \
 	fi
 
-up: patch-deps ## Start the digital twin stack
+check-config: ## Fail early if the gateway config is missing or unfilled
+	@test -f gateway-test-config.json || \
+		{ echo "ERROR: gateway-test-config.json is missing. See Setup in README.md." >&2; exit 1; }
+	@! grep -q REPLACE_WITH gateway-test-config.json || \
+		{ echo "ERROR: gateway-test-config.json still holds the placeholder. See Setup in README.md." >&2; exit 1; }
+
+up: check-config patch-deps ## Start the digital twin stack
 	$(COMPOSE) up -d --build || ($(MAKE) unpatch-deps && exit 1)
 	$(MAKE) unpatch-deps
 	@echo "Waiting for services to become healthy..."

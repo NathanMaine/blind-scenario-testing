@@ -1,12 +1,13 @@
 """A failed lifecycle stage must fail the command and still tear down."""
 
+import shutil
 import subprocess
 import sys
 
 import pytest
 
 from tests.fake_platform import fixture_users
-from tests.support import copy_repo, make, target_env
+from tests.support import configure_gateway, copy_repo, make, target_env
 
 pytestmark = pytest.mark.timeout(150)
 
@@ -84,7 +85,7 @@ def test_seed_exit_code_reflects_upload_outcome(start_platform, project, defects
 def test_sweep_passes_end_to_end_against_a_compliant_target(
     tmp_path, docker_log, start_platform, platform_source,
 ):
-    project = copy_repo(tmp_path / "core", core_only=True)
+    project = configure_gateway(copy_repo(tmp_path / "core", core_only=True))
 
     result = make(
         project, docker_log, "sweep", start_platform().url, PLATFORM_PATH=str(platform_source),
@@ -138,3 +139,23 @@ def test_up_fails_early_when_platform_path_is_wrong(tmp_path, project, docker_lo
     assert result.returncode != 0, result.stdout + result.stderr
     assert "PLATFORM_PATH" in result.stderr
     assert " up " not in docker_log.read_text()
+
+
+@pytest.mark.parametrize(
+    "copy_the_example, message",
+    [(False, "is missing"), (True, "still holds the placeholder")],
+)
+def test_make_up_stops_before_docker_without_a_filled_gateway_config(
+    tmp_path, docker_log, platform_source, copy_the_example, message,
+):
+    # Without the file, Docker would mount a new empty folder and the gateway would crash.
+    clone = copy_repo(tmp_path / "clone")
+    if copy_the_example:
+        shutil.copy(clone / "gateway-test-config.example.json", clone / "gateway-test-config.json")
+
+    result = make(clone, docker_log, "up", CLOSED_PORT_URL, PLATFORM_PATH=str(platform_source))
+
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert docker_log.read_text() == ""
+    assert_unpatched(platform_source)

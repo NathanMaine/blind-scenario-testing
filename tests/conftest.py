@@ -3,7 +3,7 @@
 import pytest
 
 from tests.fake_platform import FakePlatform
-from tests.support import copy_repo
+from tests.support import configure_gateway, copy_repo
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def start_platform():
 
 @pytest.fixture
 def project(tmp_path):
-    return copy_repo(tmp_path / "project")
+    return configure_gateway(copy_repo(tmp_path / "project"))
 
 
 @pytest.fixture

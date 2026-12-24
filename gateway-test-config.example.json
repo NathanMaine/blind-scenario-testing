@@ -1,0 +1,54 @@
+{
+  "providers": {
+    "gemini": {
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "api_key_env": "GEMINI_API_KEY",
+      "default_model": "gemini-2.5-pro-preview-05-06"
+    }
+  },
+  "aliases": {
+    "default": {
+      "provider": "gemini",
+      "model": "gemini-2.5-pro-preview-05-06"
+    },
+    "quick": {
+      "provider": "gemini",
+      "model": "gemini-2.5-pro-preview-05-06"
+    },
+    "detailed": {
+      "provider": "gemini",
+      "model": "gemini-2.5-pro-preview-05-06"
+    },
+    "analysis": {
+      "provider": "gemini",
+      "model": "gemini-2.5-pro-preview-05-06"
+    },
+    "primary": {
+      "provider": "gemini",
+      "model": "gemini-2.5-pro-preview-05-06"
+    }
+  },
+  "rate_limit": {
+    "requests_per_minute": 30,
+    "tokens_per_minute": 100000
+  },
+  "auth": {
+    "enabled": true,
+    "api_keys": {
+      "orchestrator": "REPLACE_WITH_SHA256_OF_CUI_GATEWAY_API_KEY"
+    }
+  },
+  "max_prompt_tokens": 8000,
+  "log_file": "logs/gateway.log",
+  "policy_file": "config/policies/cmmc.yaml",
+  "audit_log_file": "logs/audit.jsonl",
+  "compliance": {
+    "enabled": true,
+    "frameworks": [
+      "SOC2",
+      "HIPAA"
+    ],
+    "evidence_output_dir": "evidence/",
+    "retention_days": 2555
+  }
+}
