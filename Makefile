@@ -50,9 +50,10 @@ check-config: ## Fail early if the gateway config is missing or unfilled
 	@! grep -q REPLACE_WITH gateway-test-config.json || \
 		{ echo "ERROR: gateway-test-config.json still holds the placeholder. See Setup in README.md." >&2; exit 1; }
 
+# The trap restores the platform source however the build ends, Ctrl-C included.
 up: check-config patch-deps ## Start the digital twin stack
-	$(COMPOSE) up -d --build || ($(MAKE) unpatch-deps && exit 1)
-	$(MAKE) unpatch-deps
+	@trap '$(MAKE) unpatch-deps || exit 1' EXIT; trap 'exit 130' INT TERM HUP; \
+		echo "$(COMPOSE) up -d --build"; $(COMPOSE) up -d --build
 	@echo "Waiting for services to become healthy..."
 	@python fixtures/wait_for_health.py
 

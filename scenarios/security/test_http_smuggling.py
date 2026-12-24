@@ -8,6 +8,7 @@ Tests for:
 - Protocol downgrade attempts
 """
 
+import httpx
 import pytest
 
 pytestmark = pytest.mark.security
@@ -68,7 +69,6 @@ class TestProtocolAttacks:
 
     def test_transfer_encoding_chunked_confusion(self, client, admin_headers):
         """Conflicting Content-Length and Transfer-Encoding should be handled."""
-        import httpx
         # Send request with both Content-Length and Transfer-Encoding
         # This is a classic HTTP smuggling indicator
         resp = client.post(
@@ -108,15 +108,15 @@ class TestRequestSplitting:
                 **admin_headers,
                 "X-Custom": "value\r\nX-Injected: true",
             })
-            # If the request goes through, injected header should not appear
-            assert "x-injected" not in resp.headers
-        except Exception:
-            pass  # httpx may reject this at client level — that's fine
+        except httpx.LocalProtocolError:
+            pytest.skip("The HTTP client refuses CR/LF in a header, so nothing was sent")
+        # If the request goes through, injected header should not appear
+        assert "x-injected" not in resp.headers
 
     def test_crlf_in_url_path(self, client, admin_headers):
         """CRLF in URL path should be handled."""
         try:
             resp = client.get("/health%0d%0aX-Injected:%20true")
-            assert "x-injected" not in resp.headers
-        except Exception:
-            pass  # May be rejected at transport level
+        except (httpx.RemoteProtocolError, httpx.ReadError):
+            pytest.skip("The connection was closed, so there is no response to inspect")
+        assert "x-injected" not in resp.headers

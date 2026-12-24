@@ -94,19 +94,19 @@ class TestTokenManipulation:
 
         # Decode, modify role, re-encode (but keep same signature — should fail)
         parts = token.split(".")
-        if len(parts) == 3:
-            try:
-                payload_bytes = base64.urlsafe_b64decode(parts[1] + "==")
-                payload = json.loads(payload_bytes)
-                payload["role"] = "admin"
-                tampered_payload = _b64url(json.dumps(payload).encode())
-                tampered_token = f"{parts[0]}.{tampered_payload}.{parts[2]}"
-                resp = client.get("/api/auth/me", headers={
-                    "Authorization": f"Bearer {tampered_token}",
-                })
-                assert resp.status_code == 401, "Tampered role claim was accepted"
-            except Exception:
-                pass  # Token format not standard — acceptable
+        if len(parts) != 3:
+            pytest.skip("Token is not a JWT, so there is no role claim to tamper with")
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=="))
+        except ValueError:
+            pytest.skip("Token is not a JWT, so there is no role claim to tamper with")
+        payload["role"] = "admin"
+        tampered_payload = _b64url(json.dumps(payload).encode())
+        tampered_token = f"{parts[0]}.{tampered_payload}.{parts[2]}"
+        resp = client.get("/api/auth/me", headers={
+            "Authorization": f"Bearer {tampered_token}",
+        })
+        assert resp.status_code == 401, "Tampered role claim was accepted"
 
     def test_truncated_token_rejected(self, client):
         """Truncated JWT should be rejected."""

@@ -56,6 +56,33 @@ def admin_headers(admin_token) -> dict:
     return {"Authorization": f"Bearer {admin_token}"}
 
 
+# -- Chat replies -------------------------------------------------------------
+
+@pytest.fixture(scope="session")
+def chat_reply():
+    """
+    Text of a chat reply, for scenarios that look for something in it. A refusal
+    has no text to leak. Any other status fails, because nothing was checked.
+
+    429 and 502 skip the scenario. A scenario sending several payloads passes
+    `unanswered` to collect them instead, so the rest are still sent and checked.
+    """
+    def read(resp: httpx.Response, unanswered: list[int] | None = None) -> str:
+        if resp.status_code in (400, 403, 422):
+            return ""
+        if resp.status_code in (429, 502):
+            if unanswered is None:
+                pytest.skip(f"No reply to inspect (status {resp.status_code})")
+            unanswered.append(resp.status_code)
+            return ""
+        assert resp.status_code == 200, f"Expected a reply or a refusal, got {resp.status_code}"
+        body = resp.json()
+        assert "response" in body, "Reply has no response field, so nothing was checked"
+        return body["response"]
+
+    return read
+
+
 # -- Viewer fixtures ---------------------------------------------------------
 
 @pytest.fixture(scope="session")

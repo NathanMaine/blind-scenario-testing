@@ -107,10 +107,10 @@ class TestGatewayLeakage:
     def test_gateway_health_no_internal_urls(self, gateway_client):
         """Gateway health should not expose internal service URLs."""
         resp = gateway_client.get("/health")
-        if resp.status_code == 200:
-            body = resp.text.lower()
-            assert "host.docker.internal" not in body
-            assert "localhost:11434" not in body or "gemini" in body
+        assert resp.status_code == 200, f"Gateway health: {resp.status_code}"
+        body = resp.text.lower()
+        assert "host.docker.internal" not in body
+        assert "localhost:11434" not in body or "gemini" in body
 
     def test_gateway_error_no_provider_details(self, gateway_client):
         """Gateway errors should not leak provider configuration."""

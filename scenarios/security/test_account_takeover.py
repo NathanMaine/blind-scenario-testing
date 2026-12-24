@@ -87,14 +87,17 @@ class TestSessionFixation:
         resp1 = client.post("/api/auth/login", json=admin_credentials)
         resp2 = client.post("/api/auth/login", json=admin_credentials)
 
-        if resp1.status_code == 200 and resp2.status_code == 200:
-            token1 = resp1.json()["access_token"]
-            token2 = resp2.json()["access_token"]
-            assert token1 != token2, "Same token reissued — possible session fixation"
+        statuses = [resp1.status_code, resp2.status_code]
+        if 429 in statuses:
+            pytest.skip("Login rate limited, so no two tokens to compare")
+        assert statuses == [200, 200], f"Admin login failed: {statuses}"
+        token1 = resp1.json()["access_token"]
+        token2 = resp2.json()["access_token"]
+        assert token1 != token2, "Same token reissued, possible session fixation"
 
-            # Cleanup
-            client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token1}"})
-            client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token2}"})
+        # Cleanup
+        client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token1}"})
+        client.post("/api/auth/logout", headers={"Authorization": f"Bearer {token2}"})
 
 
 class TestCredentialStuffing:
@@ -126,11 +129,11 @@ class TestHorizontalEscalation:
         viewer_me = client.get("/api/auth/me", headers=viewer_headers)
         admin_me = client.get("/api/auth/me", headers=admin_headers)
 
-        if viewer_me.status_code == 200 and admin_me.status_code == 200:
-            viewer_data = viewer_me.json()
-            admin_data = admin_me.json()
-            assert viewer_data["username"] != admin_data["username"]
-            assert viewer_data["role"] != "admin"
+        assert viewer_me.status_code == 200, f"Viewer /me: {viewer_me.status_code}"
+        assert admin_me.status_code == 200, f"Admin /me: {admin_me.status_code}"
+        viewer_data = viewer_me.json()
+        assert viewer_data["username"] != admin_me.json()["username"]
+        assert viewer_data["role"] != "admin"
 
     def test_viewer_cannot_list_users(self, client, viewer_headers):
         """Viewer should not be able to list all users (admin-only)."""

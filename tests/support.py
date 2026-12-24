@@ -35,6 +35,7 @@ def copy_repo(destination: Path, core_only: bool = False) -> Path:
     skip = shutil.ignore_patterns(
         ".git", ".venv", ".env*", "reports", "build", "dist", "node_modules",
         "__pycache__", ".pytest_cache", "*.egg-info", "gateway-test-config.json",
+        "RELEASE-PREP.md",  # local release notes that hold secrets
     )
     core = [REPO / path for path in [*CORE_SCENARIOS, "scenarios/ui"]]
 

@@ -92,15 +92,16 @@ class TestTokenPrediction:
         tokens = set()
         for _ in range(5):
             resp = client.post("/api/auth/login", json=admin_credentials)
-            if resp.status_code == 200:
-                token = resp.json().get("access_token", "")
-                assert token not in tokens, "Duplicate token generated"
-                tokens.add(token)
+            if resp.status_code == 429:
+                pytest.skip("Login rate limited, so uniqueness was not checked")
+            assert resp.status_code == 200, f"Admin login failed: {resp.status_code}"
+            token = resp.json()["access_token"]
+            assert token not in tokens, "Duplicate token generated"
+            tokens.add(token)
             # Logout to not hit concurrent session limit
-            if resp.status_code == 200:
-                client.post("/api/auth/logout", headers={
-                    "Authorization": f"Bearer {resp.json()['access_token']}",
-                })
+            client.post("/api/auth/logout", headers={
+                "Authorization": f"Bearer {token}",
+            })
 
     def test_token_has_sufficient_entropy(self, client, admin_credentials):
         """JWT tokens should have sufficient length/entropy."""

@@ -1,8 +1,11 @@
 """A failed lifecycle stage must fail the command and still tear down."""
 
+import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -53,6 +56,33 @@ def test_up_succeeds_when_the_app_is_healthy(
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Services ready." in result.stdout
+
+
+@pytest.mark.parametrize("interrupt", [signal.SIGINT, signal.SIGTERM])
+def test_interrupting_the_build_restores_the_platform_source(
+    project, docker_log, platform_source, interrupt,
+):
+    started = docker_log.parent / "building"
+    stub = docker_log.parent / "stubs" / "docker"
+    stub.write_text(f'#!/bin/sh\ntouch "{started}"\nexec sleep 30\n')
+    env = target_env(CLOSED_PORT_URL, PLATFORM_PATH=str(platform_source))
+    env["PATH"] = f"{stub.parent}{os.pathsep}{env['PATH']}"
+
+    # Its own process group, signalled as a whole, as Ctrl-C does.
+    with subprocess.Popen(
+        ["make", "up"], cwd=project, env=env, start_new_session=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    ) as process:
+        deadline = time.monotonic() + 30
+        while not started.exists():
+            assert time.monotonic() < deadline, "the build never started"
+            time.sleep(0.1)
+        os.killpg(process.pid, interrupt)
+        stdout, stderr = process.communicate(timeout=30)
+
+    assert_unpatched(platform_source)
+    assert process.returncode != 0, stdout + stderr
 
 
 def test_sweep_tears_down_when_a_stage_fails(

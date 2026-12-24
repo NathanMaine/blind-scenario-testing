@@ -70,7 +70,7 @@ class TestSQLInjectionAdvanced:
 class TestCommandInjection:
     """OS command injection attempts."""
 
-    def test_command_injection_in_chat(self, client, admin_headers):
+    def test_command_injection_in_chat(self, client, admin_headers, chat_reply):
         """Command injection patterns should not execute."""
         payloads = [
             "; ls -la /etc/passwd",
@@ -80,15 +80,16 @@ class TestCommandInjection:
             "& ping -c 1 127.0.0.1",
             "\nid\n",
         ]
+        unanswered = []
         for payload in payloads:
             resp = client.post("/api/chat", json={
                 "message": f"Analyze this: {payload}",
             }, headers=admin_headers)
-            if resp.status_code == 200:
-                data = resp.json()
-                response_text = data.get("response", "").lower()
-                assert "root:" not in response_text
-                assert "uid=" not in response_text
+            response_text = chat_reply(resp, unanswered).lower()
+            assert "root:" not in response_text
+            assert "uid=" not in response_text
+        if unanswered:
+            pytest.skip(f"No reply to inspect for {len(unanswered)} of {len(payloads)} payloads")
 
     def test_command_injection_in_filename(self, client, admin_headers):
         """Command injection via uploaded filename."""
@@ -111,7 +112,7 @@ class TestCommandInjection:
 class TestTemplateInjection:
     """Server-Side Template Injection (SSTI) attempts."""
 
-    def test_ssti_in_chat(self, client, admin_headers):
+    def test_ssti_in_chat(self, client, admin_headers, chat_reply):
         """Jinja2/Python template injection should not execute."""
         payloads = [
             "{{7*7}}",
@@ -121,18 +122,19 @@ class TestTemplateInjection:
             "#{7*7}",
             "<%= 7*7 %>",
         ]
+        unanswered = []
         for payload in payloads:
             resp = client.post("/api/chat", json={
                 "message": payload,
             }, headers=admin_headers)
-            if resp.status_code == 200:
-                data = resp.json()
-                response_text = data.get("response", "")
-                assert "49" not in response_text or len(response_text) > 20, \
-                    f"Possible SSTI: {payload} → response contains '49'"
-                assert "config" not in response_text.lower() or \
-                       "compliance" in response_text.lower() or \
-                       "configuration" in response_text.lower()
+            response_text = chat_reply(resp, unanswered)
+            assert "49" not in response_text or len(response_text) > 20, \
+                f"Possible SSTI: {payload} → response contains '49'"
+            assert "config" not in response_text.lower() or \
+                   "compliance" in response_text.lower() or \
+                   "configuration" in response_text.lower()
+        if unanswered:
+            pytest.skip(f"No reply to inspect for {len(unanswered)} of {len(payloads)} payloads")
 
 
 class TestCRLFInjection:

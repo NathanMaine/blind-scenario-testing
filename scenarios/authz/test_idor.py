@@ -30,17 +30,15 @@ class TestConversationIDOR:
         if not conversation_id:
             pytest.skip("No conversation_id in response")
 
+        # A 404 for the viewer means nothing unless the owner can read it.
+        url = f"/api/chat/conversations/{conversation_id}"
+        if client.get(url, headers=admin_headers).status_code != 200:
+            pytest.skip("The owner cannot read the conversation back, so access was not tested")
+
         # Viewer tries to access admin's conversation
-        # This endpoint may or may not exist — skip if 404
-        viewer_resp = client.get(
-            f"/api/chat/conversations/{conversation_id}",
-            headers=viewer_headers,
-        )
-        if viewer_resp.status_code == 404:
-            pass  # Endpoint doesn't exist — acceptable
-        else:
-            assert viewer_resp.status_code in (403, 404), \
-                f"Viewer accessed admin conversation: status {viewer_resp.status_code}"
+        viewer_resp = client.get(url, headers=viewer_headers)
+        assert viewer_resp.status_code in (403, 404), \
+            f"Viewer accessed admin conversation: status {viewer_resp.status_code}"
 
     def test_random_conversation_id_rejected(self, client, admin_headers):
         """Guessing conversation IDs should not expose data."""

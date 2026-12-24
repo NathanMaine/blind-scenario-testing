@@ -11,7 +11,7 @@ Customize responses.py with your own domain-specific keyword/response pairs.
 import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from responses import KEYWORD_RESPONSES, FALLBACK
+from responses import match_response
 from sse import sse_events
 
 app = FastAPI(title="Mock LLM Server")
@@ -24,15 +24,6 @@ def _extract_user_message(body: dict) -> str:
         if msg.get("role") == "user":
             return msg.get("content", "")
     return body.get("prompt", "")
-
-
-def _match_response(text: str) -> str:
-    """Match user input against keyword rules, return first match or fallback."""
-    lower = text.lower()
-    for keywords, response in KEYWORD_RESPONSES:
-        if any(kw in lower for kw in keywords):
-            return response
-    return FALLBACK
 
 
 @app.get("/")
@@ -58,7 +49,7 @@ async def openai_chat(request: Request):
     """OpenAI-compatible chat completions endpoint."""
     body = await request.json()
     user_msg = _extract_user_message(body)
-    response_text = _match_response(user_msg)
+    response_text = match_response(user_msg)
 
     if body.get("stream"):
         return StreamingResponse(
@@ -87,7 +78,7 @@ async def ollama_chat(request: Request):
     """Ollama-native chat endpoint."""
     body = await request.json()
     user_msg = _extract_user_message(body)
-    response_text = _match_response(user_msg)
+    response_text = match_response(user_msg)
 
     return JSONResponse({
         "model": body.get("model", "mock-model"),

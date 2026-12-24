@@ -45,6 +45,8 @@ class TestXMLBombs:
             files={"file": ("xxe.xml", xxe_payload, "application/xml")},
             headers=admin_headers,
         )
+        assert resp.status_code in (200, 201, 400, 403, 413, 415, 422), \
+            f"XXE upload response: {resp.status_code}"
         if resp.status_code in (200, 201):
             # If accepted, verify /etc/passwd content is not in any response
             body = resp.text.lower()
@@ -75,15 +77,13 @@ class TestJSONBombs:
         inner = '{"message":"test"}'
         for _ in range(1000):
             inner = '{"a":' + inner + '}'
-        try:
-            resp = client.post(
-                "/api/chat",
-                content=inner.encode(),
-                headers={**admin_headers, "Content-Type": "application/json"},
-            )
-            assert resp.status_code in (400, 413, 422)
-        except Exception:
-            pass  # Client may reject before sending — acceptable
+        resp = client.post(
+            "/api/chat",
+            content=inner.encode(),
+            headers={**admin_headers, "Content-Type": "application/json"},
+        )
+        # 403: a WAF or proxy blocking the request is also a rejection.
+        assert resp.status_code in (400, 403, 413, 422)
 
     def test_json_bomb_wide_keys(self, client, admin_headers):
         """JSON with extremely long keys should be handled."""

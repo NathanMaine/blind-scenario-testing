@@ -4,9 +4,13 @@ It behaves correctly unless a named defect is switched on, so each scenario
 can be shown to pass on good behavior and fail on the flaw it claims to catch.
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import threading
 import time
+import uuid
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
@@ -16,6 +20,8 @@ from tests.support import REPO
 MAX_BODY_BYTES = 1_000_000
 MAX_MESSAGE_CHARS = 4_096
 ALLOWED_ORIGIN = "https://app.example"
+SIGNING_KEY = b"reference-target-only"
+FIRST_PAYLOADS = ("localhost:8000/health", "ls -la", "{{7*7}}")
 
 LOGIN_PAGE = """<!doctype html>
 <div id="login-screen">
@@ -41,6 +47,14 @@ def fixture_users() -> dict:
     data = json.loads((REPO / "fixtures" / "users.json").read_text())
     everyone = [data["bootstrap_admin"], *data["test_users"]]
     return {u["username"]: {"password": u["password"], "role": u["role"]} for u in everyone}
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _signature(signing_input: str) -> str:
+    return _b64(hmac.new(SIGNING_KEY, signing_input.encode(), hashlib.sha256).digest())
 
 
 class _Server(ThreadingHTTPServer):
@@ -98,8 +112,25 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             morsel = SimpleCookie(self.headers.get("Cookie", "")).get("session")
             token = morsel.value if morsel else ""
-        name = token.removeprefix("token-")
-        return name if token.startswith("token-") and name in self.platform.users else None
+        name = token.removeprefix("token-") if token.startswith("token-") else ""
+        if token.endswith(".sealed.value"):
+            name = name.removesuffix(".sealed.value")
+        elif token.count(".") == 2:
+            head, payload, signature = token.split(".")
+            signed = signature == _signature(f"{head}.{payload}")
+            if signed or "jwt_signature_ignored" in self.platform.defects:
+                name = json.loads(base64.urlsafe_b64decode(payload + "=="))["sub"]
+        return name if name in self.platform.users else None
+
+    def _token(self, name: str) -> str:
+        """Opaque by default; "jwt_tokens" issues a signed, unique JWT."""
+        if "dotted_tokens" in self.platform.defects:  # three segments, not a JWT
+            return f"token-{name}.sealed.value"
+        if "jwt_tokens" not in self.platform.defects:
+            return f"token-{name}"
+        claims = {"sub": name, "role": self.platform.users[name]["role"], "jti": uuid.uuid4().hex}
+        signing_input = f'{_b64(b"{}")}.{_b64(json.dumps(claims).encode())}'
+        return f"{signing_input}.{_signature(signing_input)}"
 
     def _refused(self) -> bool:
         """
@@ -140,13 +171,30 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self._refused():
             return
-        if self.path == "/health":
-            self._send(200, {"status": "ok"}, self._cors())
+        defects = self.platform.defects
+        if "drops_encoded_crlf" in defects and "%0d%0a" in self.path:
+            self.close_connection = True  # hang up without a response
+            return
+        if self.path.startswith("/health"):
+            injected = "header_injection" in defects and "%0d%0a" in self.path
+            headers = [("X-Injected", "true")] if injected else []
+            self._send(500 if "health_500" in defects else 200, {"status": "ok"}, self._cors() + headers)
         elif self.path == "/":
             self._send(200, self._login_page(), content_type="text/html")
         elif self.path in ("/api/auth/me", "/api/documents"):
             user = self._user()
-            self._send(200, {"user": user}) if user else self._send(401)
+            if not user:
+                self._send(401)
+            elif self.path == "/api/auth/me" and "me_500" in defects:
+                self._send(500)
+            else:
+                role = self.platform.users[user]["role"]
+                self._send(200, {"username": user, "role": role})
+        elif self.path == "/api/chat/conversations/c-1" and (
+            "conversations" in defects or "conversation_leak" in defects
+        ):
+            owner = self.platform.users.get(self._user(), {}).get("role") == "admin"
+            self._send(200 if owner or "conversation_leak" in defects else 404)
         else:
             self._send(404)
 
@@ -174,11 +222,20 @@ class _Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if self._refused():
             return
+        if raw.startswith(b'{"a":{"a":') and "deep_json_crash" in self.platform.defects:
+            self._send(500)
+            return
+        if raw.startswith(b'{"a":{"a":') and "waf_blocks_nesting" in self.platform.defects:
+            self._send(403)
+            return
         takes_json = self.path.startswith("/api/") and self.path != "/api/documents"
         if takes_json and self._json(raw) is None:
             self._send(422)
             return
         if self.path == "/api/auth/login":
+            if "login_500" in self.platform.defects:
+                self._send(500)
+                return
             self._login(json.loads(raw))
             return
         user = self._user()
@@ -215,8 +272,9 @@ class _Handler(BaseHTTPRequestHandler):
         if "slow_login" in defects:
             time.sleep(6)
         cookies = []
+        token = self._token(name)
         if "no_cookie" not in defects:
-            cookies.append(("Set-Cookie", f"session=token-{name}; HttpOnly; SameSite=Lax; Path=/"))
+            cookies.append(("Set-Cookie", f"session={token}; HttpOnly; SameSite=Lax; Path=/"))
         if "csrf_cookie" in defects:  # legitimate: scripts must be able to read it
             cookies.append(("Set-Cookie", "csrftoken=abc; SameSite=Lax; Path=/"))
         if "infra_cookie" in defects:  # load balancer stickiness, not a session
@@ -225,7 +283,7 @@ class _Handler(BaseHTTPRequestHandler):
             cookies.append(("Set-Cookie", "old_session=; Max-Age=0; Path=/"))
         if "second_cookie_unflagged" in defects:
             cookies.append(("Set-Cookie", "refresh=abc; Path=/"))
-        self._send(200, {"access_token": f"token-{name}"}, cookies)
+        self._send(200, {"access_token": token}, cookies)
 
     def _create_user(self, role, body):
         if role != "admin":
@@ -252,17 +310,31 @@ class _Handler(BaseHTTPRequestHandler):
         unknown = set(body) - {"message"} and "strict_schema" in defects
         if not message or too_long or unknown:
             self._send(422)
+        elif "chat_500" in defects:
+            self._send(500)
+        elif "chat_refuses" in defects:  # a content filter or WAF
+            self._send(403)
         elif "<script>" in message and "xss_crash" in defects:
             self._send(500)
         elif "<script>" in message and "xss_reflect" in defects:
             self._send(200, {"response": message})
         elif "gateway_502" in defects:  # the model gateway is down
             self._send(502)
+        elif "leak_after_outage" in defects:  # first payload of each list unanswered
+            if any(first in message for first in FIRST_PAYLOADS):
+                self._send(502)
+            else:
+                self._send(200, {"response": "uid=0 status healthy config"})
+        elif "no_response_field" in defects:
+            self._send(200, {"answer": "uid=0 status healthy config"})
         else:
-            self._send(200, {
+            reply = {
                 "conversation_id": "c-1", "response": "Hello from the reference target.",
-                "sources": [], "policy_decision": "allowed",
-            })
+                "sources": [], "policy_decision": "blocked" if "blocks_chat" in defects else "allowed",
+            }
+            if "no_policy_decision" in defects:
+                del reply["policy_decision"]
+            self._send(200, reply)
 
     def do_DELETE(self):
         if self._refused():

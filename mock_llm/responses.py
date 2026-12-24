@@ -5,8 +5,11 @@ Adapted for CMMC Expert Platform v3 — includes compliance, security, and
 CUI-specific response patterns. The gateway routes here by default.
 
 Each entry is a tuple of (list_of_keywords, response_string).
-First matching entry wins. Keywords matched case-insensitively.
+First matching entry wins. Keywords match case-insensitively as whole words;
+those over three letters also match common endings ("files", "uploaded").
 """
+
+import re
 
 KEYWORD_RESPONSES = [
     # CMMC / NIST compliance
@@ -95,3 +98,17 @@ FALLBACK = (
     "800-171 control families and ensuring all 110 security requirements are "
     "addressed in your System Security Plan (SSP)."
 )
+
+
+def _mentions(keyword: str, text: str) -> bool:
+    ending = "(?:s|es|d|ed|ings?)?" if len(keyword) > 3 else ""
+    return re.search(rf"\b{re.escape(keyword)}{ending}\b", text) is not None
+
+
+def match_response(text: str) -> str:
+    """Match user input against keyword rules, return first match or fallback."""
+    lower = text.lower()
+    for keywords, response in KEYWORD_RESPONSES:
+        if any(_mentions(kw, lower) for kw in keywords):
+            return response
+    return FALLBACK
