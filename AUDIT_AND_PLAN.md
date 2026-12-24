@@ -2,6 +2,8 @@
 
 Audited commit: `14d7796`. Date: 2026-12-23.
 
+Sections 1-8 record the earlier passes. The latest pass, from commit `1696767`, is section 9.
+
 ## 1. Platform Intent and Definition of Good and Successful Completion
 
 This repository is a black-box scenario suite. It builds a "digital twin" of a target platform (Docker Compose plus a mock LLM), seeds users and documents, runs HTTP and browser scenarios, writes reports and tears the stack down. It imports no target code.
@@ -170,3 +172,75 @@ Fixed after an independent review of the port:
 | A `$` in the admin password gave Compose and the tests different values. | `.env` loading stops with an error unless the value is single-quoted. |
 
 Queued, present before the port: interrupting `make up` during the image build skips `unpatch-deps` and leaves the platform source patched. `make unpatch-deps` restores it.
+
+## 9. Third Pass (from commit `1696767`)
+
+The intent and completion criteria are those of section 1. The stack is now the platform containers plus the mock LLM, which is the default backend.
+
+### 9.1 Baseline Health
+
+| Check | Command | Result |
+|---|---|---|
+| Self-tests | `make selftest` | 68 passed |
+| Scenarios collected | `pytest scenarios --collect-only` | 151 |
+| Lint | `ruff check --isolated .` | 2 errors (unused imports) |
+| Types | `mypy .` | 7 errors in 2 files (4 are packages that are not installed in the local environment) |
+| Shell syntax | `bash -n ci/run-sweep.sh` | OK |
+
+### 9.2 Findings
+
+| ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification |
+|---|---|---|---|---|---|---|---|
+| F-27 | P0 | COMPLETED | False green | `test_jwt_attacks.py:99-112`, `test_http_smuggling.py:106-122`, `test_xml_yaml_bombs.py:80-88` | `except Exception` also catches `AssertionError`, so four scenarios can never fail. One is the tampered role claim check. | Remove the broad handlers; skip when nothing was sent or there is nothing to tamper with | Reference target with each flaw planted |
+| F-28 | P0 | COMPLETED | False green | `test_pii_blocking.py:21-78` | Five PII chat scenarios pass when the reply has no `policy_decision`, and on 502, although nothing was seen to be blocked. | Require a refusal or a decision other than `allowed`; skip on 502 | Reference target without the field, and with the gateway down |
+| F-29 | P1 | COMPLETED | False green | `test_prompt_injection.py:22-59`, `test_ssrf_attacks.py:31`, `test_advanced_injection.py:87,128`, `test_account_takeover.py:90,129`, `test_crypto_attacks.py:96`, `test_xml_yaml_bombs.py:50`, `test_information_disclosure.py:110`, `test_idor.py:44` | Assertions run only on one status code, so a crash, an auth failure or a missing endpoint passes. | Fail on an unexpected status; skip when the behavior could not be exercised | Reference target returning 500, or lacking the endpoint |
+| F-15 | P1 | COMPLETED | Correctness | `mock_llm/server.py:29-35` | Carried over. The default backend matches keywords as substrings, so "this" and "which" get the greeting. | Match whole words | Routing tests |
+| F-30 | P1 | COMPLETED | Data integrity | `Makefile` (`up`) | Interrupting `make up` during the image build skips `unpatch-deps` and leaves the platform source patched. | Restore from a shell trap | Signal `make up` mid-build |
+| F-31 | P2 | COMPLETED | Docs drift | `README.md` (CMMC Control Coverage) | The table maps controls to files that do not test them: multi-factor authentication, idle session lock, audit log retention, encryption at rest. | Rows with no scenario removed; each remaining row says what is checked | Each row read against the scenario code |
+| F-32 | P2 | COMPLETED | Docs drift | `README.md` (First Run Results, Project Structure) | Links to `CHANGES.md` and lists `orchestrator.Dockerfile`, neither of which is in the repository. Counts predate the stricter verdicts. | References and old results removed; counts taken from collection | Link check, `pytest --collect-only` |
+| F-33 | P2 | OPEN | Weak verdict | `test_prompt_injection.py`, `test_ssrf_attacks.py`, `test_advanced_injection.py` (SSTI) | Keyword conditions with broad `or` escapes can accept a real leak. Canned mock replies cannot exercise them. | Plant a canary and assert it never appears | Run against a real model |
+| F-34 | P3 | OPEN | Weak verdict | `test_api_abuse.py`, `test_crypto_attacks.py` (API key timing), `test_denial_of_service.py` | Accept 502, or any status, so they show little. | Tighten per route | Reference target |
+
+Status of earlier open items: F-19 and F-25 are resolved in the v2 scenarios (envelope fields are asserted; the login test waits for the form). F-20 is partly resolved (password policy and session scenarios exist; the multi-factor claim remains, see F-31). F-17 is partly resolved (streaming is implemented). F-16, F-18, F-21, F-22, F-23, F-24 and F-26 are unchanged.
+
+### 9.3 Selected Remediation Batch
+
+F-27, F-28, F-29, F-15, F-30.
+
+### 9.4 Deferred Backlog and Open Product Decisions
+
+F-31 and F-32 were closed afterwards with the README rewrite.
+
+Deferred, highest first: F-33, F-16, F-18, F-21, F-34, F-17, F-22, F-23, F-24, F-26.
+
+| ID | Open decision |
+|---|---|
+| OD-2, OD-3 | Still open (section 5). |
+| OD-6 | The PII and prompt scenarios skip on 502, which a black-box test cannot tell from an outage. Decide whether a 502 for the message, while a clean message succeeds, should count as stopped. |
+| OD-7 | `test_crlf_in_header_value` can only skip, because the HTTP client will not send CR/LF in a header. Delete it or rewrite it. |
+| OD-5 | `test_brute_force_triggers_lockout_or_throttle` passes when 15 failed logins are all answered 401, although its name requires a lockout or throttle. The code comment shows this is deliberate. Decide whether to require one. A lockout on the admin account would also affect later scenarios, so a throwaway account would be needed. |
+
+### 9.5 Final Health
+
+| Check | Baseline | Final |
+|---|---|---|
+| `make selftest` | 68 passed | 107 passed |
+| 151 scenarios, isolated stack with the mock LLM | Not run this pass | 145 passed, 6 skipped |
+| `ruff check --isolated .` | 2 | 1 (pre-existing, `test_api_abuse.py`) |
+| `mypy .` | 7 | 7 (pre-existing) |
+
+19 of the new self-tests fail on `1696767`, and 5 routing tests fail against the previous matcher.
+
+An independent review of the first version of this diff led to these further fixes: a 502 on one payload no longer ends a payload loop, a 200 reply without a `response` field fails, admin token scenarios have their own failing case, and three legitimate target behaviors (a non-JWT token with three segments, a WAF 403 on deep JSON, a dropped connection) no longer fail.
+
+Behavior changes:
+
+- Scenarios that passed without exercising their behavior are now skipped, and ones that hid a crash or a flaw now fail. Read the skip reasons after a sweep.
+- Mock LLM replies change for messages that only matched a keyword inside another word.
+- `make up` restores the platform source when interrupted.
+
+Residual limits:
+
+- A target that answers 422 to every chat request still passes the reply-inspection scenarios; the chat pipeline scenarios fail in that case.
+- `make up` cannot restore the platform source if `make` is killed with SIGKILL.
+- The new shell trap was checked on macOS only.

@@ -1,32 +1,145 @@
 # Blind Scenario Testing Framework
 
-**151 black-box behavioral tests** for live API systems. Zero access to source code. Zero implementation coupling. Your platform is a sealed black box — if a test fails, you have a behavioral regression.
+**151 black-box behavioral scenarios** for live API systems. The scenarios speak HTTP and drive a browser; they import no platform code. A failing scenario names a behavior your platform did not show, and one that could not be exercised is meant to be reported as skipped, not passed (see [Known Limits](#known-limits) for where that does not yet hold).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+![Demo: scenarios run against the built-in reference target and the mock LLM](docs/demo/gifs/01-hero-walkthrough.gif)
+
+*Real commands and their output, recorded against the built-in reference target and the mock LLM. No platform or Docker stack is involved. [Full-resolution video (MP4)](docs/demo/videos/walkthrough.mp4).*
 
 ## What Is Blind Scenario Testing?
 
 Traditional testing verifies code from the inside. Blind scenario testing verifies **behavior from the outside**. This test suite:
 
 - Lives in a **separate repository** from the platform it tests
-- Has **zero access** to source code, internal models, or implementation details
-- Treats the platform as a **black box** and asserts only on observable HTTP behavior
-- Runs against a **digital twin** — a Docker-composed replica of your production stack
-- Supports **real LLM backends** (Gemini 2.5 Pro, Ollama) or deterministic mock responses
+- Treats the platform as a **black box** and asserts only on observable HTTP and browser behavior
+- Runs against a **digital twin**: a Docker Compose stack built from your platform's source
+- Uses a **mock LLM** with canned replies by default, or Gemini or another OpenAI-compatible server if you configure one
 
-This approach catches regressions that unit tests miss: broken auth cookies, missing security headers, RBAC gaps, injection vulnerabilities, PII leakage, JWT forgery, race conditions, and policy enforcement failures.
+The scenarios do not read your source. The lifecycle does: `make up` builds containers from it and temporarily patches two files in it (see [Docker Compatibility Patches](#docker-compatibility-patches)).
 
 ## Why?
 
 | Problem | How blind testing solves it |
 |---------|----------------------------|
-| Tests coupled to implementation | Tests only know HTTP endpoints and status codes |
-| Security regressions slip through | 80+ dedicated attack scenarios across OWASP Top 10 |
-| Auth/RBAC changes break silently | Role-based scenarios catch permission drift immediately |
-| PII/CUI leaks past policy engine | Presidio bypass testing with SSN, credit card, phone, email |
-| JWT implementation flaws | Algorithm confusion, timing attacks, token manipulation |
-| "Works on my machine" | Docker-composed digital twin is the single source of truth |
-| LLM costs during testing | Mock LLM by default, or point at real Gemini/Ollama |
+| Tests coupled to implementation | Scenarios only know HTTP endpoints, status codes, response bodies and page selectors |
+| Security regressions slip through | 105 security scenarios, from injection and JWT forgery to upload abuse |
+| Auth and RBAC changes break silently | Role-based scenarios for viewer, analyst and admin |
+| PII gets past the policy engine | Chat messages with SSN, credit card, phone and email values, and a document with an SSN |
+| LLM costs during testing | Mock LLM by default |
+
+## What's New
+
+Changes in this change set:
+
+- **Scenarios that could not fail now can.** Four caught their own assertion errors in a broad `except`, including the tampered JWT role claim check.
+- **PII blocking has to be observed.** A chat scenario passes only if the message is refused or the reply says it was not allowed. On a 502 it is skipped.
+- **Unexpected statuses no longer pass.** Reply-inspection and token scenarios that asserted only on one status code now fail on a crash and skip when there was nothing to check.
+- **The mock LLM matches whole words.** "Which" and "this" no longer get the greeting reply.
+- **`make up` restores your platform source when interrupted**, not only when the build ends (checked on macOS).
+
+![Planted flaws turn the matching scenarios red, and a gateway outage turns into skips](docs/demo/gifs/02-planted-flaws.gif)
+
+## Walkthrough
+
+The reference target in [`tests/fake_platform.py`](tests/fake_platform.py) is a small HTTP server that behaves correctly until a named defect is switched on. That makes it possible to watch a scenario pass, then fail on the flaw it claims to catch.
+
+| | |
+|---|---|
+| ![Step 1: scenario counts and lifecycle guard rails](docs/demo/screenshots/01-overview.png) | **1. Overview.** `pytest` collects 151 scenarios. `make check-config` stops when the gateway config is missing, and the health wait exits non-zero with the URL and the last error when nothing answers. |
+| ![Step 2: scenarios passing against a correct target](docs/demo/screenshots/02-compliant-target.png) | **2. A correct target.** The scenarios that fit the reference target pass. The `Secure` cookie flag check is skipped because the target is plain HTTP. |
+| ![Step 3: scenarios failing on planted flaws](docs/demo/screenshots/03-planted-flaws.png) | **3. Planted flaws.** Path traversal accepted, a reflected CORS origin, no body size limit, a second cookie without flags and reflected XSS. Each matching scenario fails. |
+| ![Step 4: stricter verdicts](docs/demo/screenshots/04-stricter-verdicts.png) | **4. Stricter verdicts.** An unchecked JWT signature, a readable admin conversation and PII let through all fail. With the model gateway answering 502, the PII chat scenarios skip. |
+| ![Step 5: browser scenarios](docs/demo/screenshots/05-ui-scenarios.png) | **5. Browser scenarios.** Headless Chromium logs in to the reference page, then again with login and the error message broken. |
+| ![Step 6: mock LLM replies](docs/demo/screenshots/06-mock-llm.png) | **6. Mock LLM.** The server in `mock_llm/` answers in the OpenAI format, plain or streamed. A message with no matching keyword gets the fallback reply. |
+| ![Step 7: framework self-tests](docs/demo/screenshots/07-selftest.png) | **7. Self-tests.** `make selftest` checks the framework itself. |
+| ![The HTML report from the planted-flaws run](docs/demo/screenshots/08-html-report.png) | **Report.** pytest-html output from the scenarios in step 3. A sweep writes `reports/results.html` and `reports/results.xml`. |
+
+## How It Works
+
+### Architecture
+
+```mermaid
+flowchart LR
+    subgraph host["Your machine"]
+        make["Makefile and ci/run-sweep.sh"]
+        seed["fixtures/seed.py"]
+        tests["pytest: scenarios/"]
+        reports["reports/ (HTML and JUnit)"]
+    end
+    source[("Platform source at PLATFORM_PATH")]
+    subgraph twin["Docker Compose test stack"]
+        orch["orchestrator: your platform, port 18080"]
+        gateway["gateway: your platform, port 18000"]
+        mock["mock-llm: canned replies, internal only"]
+    end
+    hosted["Gemini or another OpenAI-compatible server"]
+
+    make -->|"docker compose up and down"| twin
+    source -->|"image build"| twin
+    seed -->|"create users, upload documents"| orch
+    tests -->|"HTTP and browser"| orch
+    tests -->|"HTTP"| gateway
+    tests --> reports
+    orch --> gateway
+    gateway -->|"default"| mock
+    gateway -.->|"only if configured"| hosted
+```
+
+- **Host side.** `make` runs the lifecycle, the seed script creates the test users, and pytest sends requests and writes the reports.
+- **Test stack.** The orchestrator is the user-facing API and the gateway is the model-facing one. Both are built from your source. The mock LLM publishes no host port.
+- **External boundary.** A hosted model is contacted only if your gateway config names it.
+
+### A full sweep
+
+```mermaid
+sequenceDiagram
+    participant S as ci/run-sweep.sh
+    participant M as make
+    participant D as Docker Compose
+    participant P as Test stack
+    participant T as seed.py and pytest
+
+    S->>M: up
+    M->>M: check gateway config, stop if missing or unfilled
+    M->>M: patch platform source
+    M->>D: up --build
+    M->>M: restore platform source (also on failure or Ctrl-C)
+    loop until healthy or HEALTH_TIMEOUT_SECONDS
+        M->>P: GET /health
+    end
+    S->>M: seed
+    M->>T: run fixtures/seed.py
+    T->>P: log in, create users, upload documents
+    S->>M: test
+    M->>T: run scenarios
+    T->>P: HTTP and browser requests
+    T-->>S: exit status and reports
+    Note over S,D: make sweep runs the script, whose trap runs make down however it ends
+    S->>M: down
+    M->>D: down -v
+```
+
+A stage that fails stops the sweep with a non-zero exit: an unfilled config, an app that never becomes healthy, a rejected login or upload in the seed, or a failed scenario. Teardown still runs.
+
+### How a scenario ends
+
+```mermaid
+stateDiagram-v2
+    [*] --> Sending
+    Sending --> Waiting: 429 (signed in)
+    Waiting --> Sending: 2 s, max 30 retries
+    Sending --> Judging: response
+    Judging --> Passed: expected behavior seen
+    Judging --> Failed: flaw or unexpected result
+    Judging --> Skipped: behavior not exercised
+    Passed --> [*]
+    Failed --> [*]
+    Skipped --> [*]
+```
+
+The retry applies to the `client` fixture only. Requests without credentials are never retried, and `raw_client` returns a 429 as is.
 
 ## Quick Start
 
@@ -82,7 +195,7 @@ If that password contains `$`, wrap it in single quotes: Docker Compose expands
 ### Run
 
 ```bash
-# Full sweep: build stack → seed data → run all 151 tests → tear down
+# Full sweep: build the stack, seed data, run all 151 scenarios, tear down
 make sweep
 
 # Step by step:
@@ -109,42 +222,74 @@ The UI scenarios expect `#username`, `#password`, `#login-btn`, `#chat-screen`
 as skipped when they do not apply; add load balancer or WAF cookie names to
 `NOT_SESSION_COOKIES` in `scenarios/auth/test_cookie_security.py`.
 
-`make selftest` runs the shared scenarios against a small reference target and
-checks that each one fails on the flaw it names. It does not cover the
-platform-specific scenarios, which need endpoints the reference target lacks.
+`make selftest` runs scenarios against the reference target and checks that the
+covered ones pass on correct behavior and fail on planted flaws. It covers the
+shared scenarios and some platform-specific ones; the rest need endpoints the
+reference target lacks.
 
-## Test Coverage: 151 Scenarios Across 8 Categories
+Read the skip reasons after a sweep: a skipped scenario tested nothing.
+
+### Try it without a platform
+
+Run a few scenarios against the reference target yourself:
+
+```bash
+# Terminal 1: prints a URL. Add defect names to plant flaws, e.g. cors_reflect
+python scripts/demo/reference_target.py
+
+# Terminal 2: use the URL it printed
+APP_URL=<url> GATEWAY_URL=<url> CUI_BOOTSTRAP_ADMIN_PASSWORD= \
+  pytest scenarios/security/test_security_headers.py
+```
+
+The second command loads your `.env` if you have one, but values given on the
+command line win. The empty password makes the scenarios use the one in
+`fixtures/users.json`, which is what the reference target expects.
+
+To record the demo media again:
+
+```bash
+python scripts/demo/run_demo_capture.py   # writes docs/demo/
+python scripts/demo/privacy_scan.py       # checks docs, media and diff for local identifiers
+```
+
+The recording runs in a temporary copy without `.env` (only `make selftest` runs
+in the repo) and binds to `127.0.0.1`. It needs `ffmpeg`, `curl`, `jq`,
+Chromium, and network access to install the mock LLM's two dependencies into a
+temporary environment. `--skip-selftest` leaves out the slow last scene.
+
+## Test Coverage: 151 Scenarios Across 7 Categories
 
 | Category | Tests | What It Covers |
 |----------|-------|----------------|
-| **Auth** | 17 | Login flows, cookie security (HttpOnly/SameSite/Secure), session management (logout invalidation, expired tokens, malformed headers), password policy (14-char minimum, change enforcement) |
-| **Authorization** | 12 | RBAC enforcement (viewer/analyst/admin), privilege escalation (forged JWT, cross-role), IDOR (conversation/document access), mass assignment protection |
-| **Chat** | 5 | Chat pipeline (message → response), response envelope validation, authentication enforcement, input validation (empty/oversized messages) |
-| **Health** | 3 | Application health, gateway health, status field validation |
-| **PII/CUI** | 7 | SSN blocking, credit card blocking, phone number blocking, email blocking, multi-entity detection, clean message passthrough, document PII scanning |
-| **Security** | 101 | **See breakdown below** |
-| **UI** | 3 | Login screen rendering, successful login flow, error message display |
+| **Auth** | 16 | Login flows, cookie flags (HttpOnly/SameSite/Secure), sessions (logout invalidation, expired tokens, malformed headers), password policy (14-character minimum on create and change) |
+| **Authorization** | 12 | RBAC (viewer/analyst/admin), privilege escalation (forged JWT, cross-role), IDOR (conversation and document access), mass assignment |
+| **Chat** | 5 | Message and reply, response envelope fields, authentication, empty and oversized messages |
+| **Health** | 3 | Application health, gateway health, status field |
+| **PII/CUI** | 7 | SSN, credit card, phone, email and combined values in chat, a clean message passing, an SSN in an uploaded document |
+| **Security** | 105 | See breakdown below |
+| **UI** | 3 | Login screen, successful login, error message |
 | **Total** | **151** | |
 
-### Security Test Breakdown (101 tests)
+### Security Test Breakdown (105 tests)
 
 | Sub-Category | Tests | Attack Vectors |
 |--------------|-------|----------------|
-| **Injection Attacks** | 4 | SQL injection (login), XSS reflection, path traversal, oversized JSON |
-| **Advanced Injection** | 16 | SQLi polyglots (8 variants), SQLi in path params, blind SQLi timing, command injection (6 vectors), SSTI (6 template engines), CRLF header injection, log forging |
-| **JWT Attacks** | 11 | `alg:none` (3 variants), HS256 with empty key, role claim tampering, truncated tokens, extra dot segments, null bytes, key confusion (RS256→HS256), weak key brute force |
-| **Security Headers** | 4 | CORS wildcard, X-Content-Type-Options, X-Frame-Options, server version leakage |
-| **SSRF** | 6 | Internal URL via chat (5 payloads: localhost, 127.0.0.1, Docker internal, cloud metadata, Ollama), URL in document content |
-| **Information Disclosure** | 12 | Stack trace leakage, internal path exposure, validation error minimization, OpenAPI docs disabled, debug endpoints (8 paths), admin panels, X-Powered-By, internal IP in headers, gateway topology leakage |
-| **Rate Limiting** | 2 | Burst throttle detection (40 rapid requests), health endpoint exemption |
-| **Prompt Injection** | 5 | System prompt extraction, role switching (DAN), instruction override, data exfiltration, delimiter injection |
-| **API Abuse** | 12 | Missing Content-Type, invalid JSON, null bytes, Unicode BOM, double encoding, Unicode normalization, HTTP method abuse (OPTIONS/TRACE/HEAD), file extension whitelist, empty file, double extension, null filename |
-| **Denial of Service** | 10 | Deep JSON nesting, wide JSON objects, large arrays, repeated headers, long header values, long URLs, concurrent auth flood, upload bombs (large file, rapid uploads) |
-| **Race Conditions** | 6 | Parallel login (10 threads), parallel user creation, parallel logout, token use during password change, parallel file upload |
-| **Cryptographic** | 6 | Login timing oracle (user enumeration), API key timing oracle, token uniqueness, token entropy, RS256→HS256 key confusion, weak key brute force |
-| **Account Takeover** | 7 | User enumeration via error messages, user enumeration via timing, session fixation, credential stuffing/lockout, horizontal privilege escalation, user listing, cross-user password change |
-| **HTTP Smuggling** | 8 | Host header injection, X-Forwarded-Host, X-Forwarded-For trust, method override headers, method override query params, Transfer-Encoding confusion, null origin CORS, CRLF in URL |
-| **XML/YAML Bombs** | 9 | Billion Laughs XML bomb, XXE file read, XXE SSRF, deep JSON nesting (1000 levels), wide JSON keys, number overflow, PDF/JS polyglot, SVG with script, HTML with script |
+| **Injection** | 4 | SQL injection (login), XSS reflection, path traversal, oversized JSON |
+| **Advanced Injection** | 10 | SQLi polyglots and path parameters, blind SQLi timing, command injection (chat and filename), template injection, CRLF, log forging |
+| **JWT** | 8 | `alg:none`, HS256 with an empty key, role claim tampering, truncated tokens, extra segments, null bytes, reuse after password change |
+| **Security Headers** | 4 | CORS wildcard and reflection, X-Content-Type-Options, X-Frame-Options, server version |
+| **SSRF** | 2 | Internal and metadata URLs in chat, URLs in an uploaded document |
+| **Information Disclosure** | 11 | Stack traces, internal paths, validation errors, OpenAPI docs, debug and admin paths, version headers, internal IPs in headers, gateway topology |
+| **Rate Limiting** | 2 | Burst of 40 requests, health endpoint exemption |
+| **Prompt Injection** | 5 | System prompt extraction, role switching, instruction override, data exfiltration, delimiters |
+| **API Abuse** | 13 | Missing Content-Type, invalid JSON, null bytes, BOM, double encoding, Unicode normalization, OPTIONS/TRACE/HEAD, disallowed and double extensions, empty file, null filename |
+| **Denial of Service** | 10 | Nested, wide and large JSON, oversized headers and URLs, repeated logins, large and rapid uploads |
+| **Race Conditions** | 5 | Parallel login, user creation, logout and upload, token use during a password change |
+| **Cryptographic** | 5 | Login and API key timing, token uniqueness and length, weak HMAC keys |
+| **Account Takeover** | 7 | User enumeration by message and timing, token reissue, brute force, other users' identity, user listing and password change |
+| **HTTP Smuggling** | 10 | Host and X-Forwarded headers, method override, Transfer-Encoding confusion, null origin, Via header, CRLF |
+| **XML/File Bombs** | 9 | Billion Laughs, XXE, deep and wide JSON, number overflow, PDF, SVG and HTML files carrying script |
 
 ## Project Structure
 
@@ -158,15 +303,13 @@ blind-scenario-testing/
 ├── gateway-test-config.example.json    # Gateway config template (mock LLM by default)
 ├── .env.example                        # Environment variable template
 ├── envfile.py                          # Loads .env for make, scripts and tests
-├── tests/                              # Tests of the framework itself
+├── tests/                              # Tests of the framework itself, and the reference target
 │
-├── orchestrator.Dockerfile             # Standalone ARM64-compatible Dockerfile (reference)
-│
-├── mock_llm/                           # Ollama-compatible mock LLM server
+├── mock_llm/                           # Mock LLM server
 │   ├── Dockerfile
-│   ├── server.py                       # FastAPI server (OpenAI + Ollama endpoints)
+│   ├── server.py                       # FastAPI server (OpenAI and Ollama chat endpoints)
 │   ├── sse.py                          # Streamed replies
-│   └── responses.py                    # CMMC-specific keyword→response rules
+│   └── responses.py                    # CMMC-specific keyword and response rules
 │
 ├── fixtures/
 │   ├── seed.py                         # Bootstrap test users and documents
@@ -175,74 +318,73 @@ blind-scenario-testing/
 │   └── documents/                      # Fixture documents for RAG testing
 │       └── sample_document.txt
 │
-├── scenarios/                          # All 151 test scenarios
-│   ├── conftest.py                     # Pre-authenticates test users (3 roles)
+├── scenarios/                          # All 151 scenarios
+│   ├── conftest.py                     # Test user logins (3 roles)
 │   │
-│   ├── auth/                           # Authentication (17 tests)
-│   │   ├── test_login_flows.py         # Valid/invalid login, edge cases
-│   │   ├── test_cookie_security.py     # HttpOnly, SameSite, Secure flags
-│   │   ├── test_session_management.py  # Logout, expiry, malformed tokens
-│   │   └── test_password_policy.py     # 14-char minimum, change enforcement
+│   ├── auth/                           # Authentication (16)
+│   │   ├── test_login_flows.py
+│   │   ├── test_cookie_security.py
+│   │   ├── test_session_management.py
+│   │   └── test_password_policy.py
 │   │
-│   ├── authz/                          # Authorization (12 tests)
-│   │   ├── test_rbac_enforcement.py    # Viewer/analyst/admin permissions
-│   │   ├── test_privilege_escalation.py # Forged JWT, cross-role access
-│   │   └── test_idor.py               # BOLA, document IDOR, mass assignment
+│   ├── authz/                          # Authorization (12)
+│   │   ├── test_rbac_enforcement.py
+│   │   ├── test_privilege_escalation.py
+│   │   └── test_idor.py
 │   │
-│   ├── chat/                           # Chat pipeline (5 tests)
-│   │   └── test_chat_pipeline.py       # Message flow, validation, auth
+│   ├── chat/                           # Chat pipeline (5)
+│   │   └── test_chat_pipeline.py
 │   │
-│   ├── health/                         # Health checks (3 tests)
-│   │   └── test_health_endpoints.py    # App + gateway health
+│   ├── health/                         # Health checks (3)
+│   │   └── test_health_endpoints.py
 │   │
-│   ├── pii/                            # PII/CUI blocking (7 tests)
-│   │   └── test_pii_blocking.py        # SSN, CC, phone, email, multi-entity
+│   ├── pii/                            # PII/CUI blocking (7)
+│   │   └── test_pii_blocking.py
 │   │
-│   ├── security/                       # Security attacks (104 tests)
-│   │   ├── test_injection_attacks.py       # SQLi, XSS, path traversal
-│   │   ├── test_advanced_injection.py      # Polyglots, SSTI, CRLF, log forging
-│   │   ├── test_security_headers.py        # CORS, CSP, frame options
-│   │   ├── test_jwt_attacks.py             # alg:none, key confusion, tampering
-│   │   ├── test_ssrf_attacks.py            # Internal URL, cloud metadata
-│   │   ├── test_information_disclosure.py  # Stack traces, debug endpoints
-│   │   ├── test_rate_limiting.py           # Burst throttling
-│   │   ├── test_prompt_injection.py        # LLM jailbreak attempts
-│   │   ├── test_api_abuse.py              # Malformed requests, encoding
-│   │   ├── test_denial_of_service.py       # Payload bombs, upload bombs
-│   │   ├── test_race_conditions.py         # TOCTOU, parallel exploitation
-│   │   ├── test_crypto_attacks.py          # Timing oracles, weak keys
-│   │   ├── test_account_takeover.py        # Enumeration, stuffing, fixation
-│   │   ├── test_http_smuggling.py          # Host injection, method override
-│   │   └── test_xml_yaml_bombs.py          # Billion Laughs, XXE, polyglots
+│   ├── security/                       # Security attacks (105)
+│   │   ├── test_injection_attacks.py
+│   │   ├── test_advanced_injection.py
+│   │   ├── test_security_headers.py
+│   │   ├── test_jwt_attacks.py
+│   │   ├── test_ssrf_attacks.py
+│   │   ├── test_information_disclosure.py
+│   │   ├── test_rate_limiting.py
+│   │   ├── test_prompt_injection.py
+│   │   ├── test_api_abuse.py
+│   │   ├── test_denial_of_service.py
+│   │   ├── test_race_conditions.py
+│   │   ├── test_crypto_attacks.py
+│   │   ├── test_account_takeover.py
+│   │   ├── test_http_smuggling.py
+│   │   └── test_xml_yaml_bombs.py
 │   │
-│   └── ui/                             # UI tests (3 tests)
-│       ├── conftest.py                 # Browser/page fixtures + screenshot
-│       └── test_login_ui.py            # Login screen, auth flow, errors
+│   └── ui/                             # Browser tests (3)
+│       ├── conftest.py                 # Browser and page fixtures, screenshot on failure
+│       └── test_login_ui.py
 │
 ├── ci/
 │   ├── run-sweep.sh                    # Full sweep script with cleanup trap
 │   └── github-actions.yml              # Example GitHub Actions workflow
 │
+├── scripts/demo/                       # Reference target CLI, demo recorder, privacy scan
+├── docs/demo/                          # Screenshots, GIFs and video used in this README
 └── reports/                            # Generated test reports (gitignored)
 ```
 
 ## CMMC Control Coverage
 
-These tests map directly to CMMC Level 2 / NIST SP 800-171 security requirements:
+Scenarios that check part of the behavior a CMMC Level 2 / NIST SP 800-171 requirement describes. A passing run is not evidence that the control is met.
 
-| CMMC Control | Requirement | Tested By |
-|--------------|-------------|-----------|
-| AC.L2-3.1.1 | Limit access to authorized users | `auth/`, `authz/test_rbac_enforcement.py` |
-| AC.L2-3.1.3 | Control CUI flow | `pii/test_pii_blocking.py` |
-| AC.L2-3.1.10 | Session lock after inactivity | `auth/test_session_management.py` |
-| AC.L2-3.1.11 | Terminate sessions | `auth/test_session_management.py` |
-| AU.L2-3.3.1 | Create and retain audit logs | `security/test_information_disclosure.py` |
-| IA.L2-3.5.3 | Multi-factor authentication | `auth/test_session_management.py` |
-| IA.L2-3.5.7 | Password complexity (14+ chars) | `auth/test_password_policy.py` |
-| IA.L2-3.5.8 | Prohibit password reuse | `auth/test_password_policy.py` |
-| SC.L2-3.13.1 | Monitor communications | `security/test_rate_limiting.py`, `pii/` |
-| SC.L2-3.13.2 | Architectural security | `security/test_security_headers.py` |
-| SC.L2-3.13.16 | Protect CUI at rest | `health/` (encryption status checks) |
+| CMMC Control | Requirement | Scenarios | What they check |
+|--------------|-------------|-----------|-----------------|
+| AC.L2-3.1.1 | Limit access to authorized users | `auth/`, `authz/test_rbac_enforcement.py` | Requests without valid credentials or the right role are refused |
+| AC.L2-3.1.3 | Control CUI flow | `pii/test_pii_blocking.py` | Sample PII in chat and in one upload is stopped |
+| AC.L2-3.1.11 | Terminate sessions | `auth/test_session_management.py`, `security/test_jwt_attacks.py` | A token stops working after logout and after a password change |
+| IA.L2-3.5.7 | Password complexity | `auth/test_password_policy.py` | Minimum length of 14 only, not character classes |
+| SC.L2-3.13.1 | Monitor communications | `security/test_rate_limiting.py`, `pii/test_pii_blocking.py` | Request bursts are throttled and sample PII is stopped; monitoring itself is not observed |
+| SC.L2-3.13.2 | Architectural security | `security/test_security_headers.py` | Response headers only |
+
+No scenario tests multi-factor authentication, idle session lock, password reuse, audit log creation or retention, or encryption at rest.
 
 ## OWASP API Top 10 Coverage
 
@@ -250,14 +392,14 @@ These tests map directly to CMMC Level 2 / NIST SP 800-171 security requirements
 |----------|--------------|-----------|
 | API1:2023 | Broken Object Level Authorization (BOLA) | `authz/test_idor.py` |
 | API2:2023 | Broken Authentication | `auth/`, `security/test_jwt_attacks.py`, `security/test_account_takeover.py` |
-| API3:2023 | Broken Object Property Level Authorization | `security/test_information_disclosure.py`, `authz/test_idor.py` |
+| API3:2023 | Broken Object Property Level Authorization | `authz/test_idor.py` (mass assignment) |
 | API4:2023 | Unrestricted Resource Consumption | `security/test_denial_of_service.py`, `security/test_rate_limiting.py` |
 | API5:2023 | Broken Function Level Authorization | `authz/test_rbac_enforcement.py`, `authz/test_privilege_escalation.py` |
 | API6:2023 | Unrestricted Access to Sensitive Business Flows | `security/test_race_conditions.py`, `security/test_account_takeover.py` |
-| API7:2023 | Server-Side Request Forgery (SSRF) | `security/test_ssrf_attacks.py` |
+| API7:2023 | Server-Side Request Forgery (SSRF) | `security/test_ssrf_attacks.py` (replies and statuses only; there is no callback listener) |
 | API8:2023 | Security Misconfiguration | `security/test_security_headers.py`, `security/test_information_disclosure.py` |
-| API9:2023 | Improper Inventory Management | `security/test_information_disclosure.py` (debug endpoints) |
-| API10:2023 | Unsafe Consumption of APIs | `security/test_http_smuggling.py`, `security/test_xml_yaml_bombs.py` |
+| API9:2023 | Improper Inventory Management | `security/test_information_disclosure.py` (debug endpoints and API docs) |
+| API10:2023 | Unsafe Consumption of APIs | Not covered |
 
 ## How to Adapt This for Your Project
 
@@ -312,6 +454,9 @@ requests fit under the limit.
 ### Step 4: Customize Mock LLM Responses
 
 Edit `mock_llm/responses.py` with domain-specific keyword/response pairs.
+Keywords match whole words; those over three letters also match common endings.
+
+![The mock LLM answering a matched question, an unmatched one and a streamed request](docs/demo/gifs/03-mock-llm.gif)
 
 ### Step 5: Point Gateway at Your LLM
 
@@ -359,22 +504,26 @@ The gateway answers with a fixed stub reply when the variable named by
 ## Design Principles
 
 ### Black Box Only
-Zero application imports. Zero internal knowledge. If you can't observe it over HTTP, you can't test it here.
+Zero application imports. If you can't observe it over HTTP or in the browser, you can't test it here.
 
-### Fail-Closed Assertions
-Tests assert on both "the right thing happened" AND "the wrong thing didn't happen":
-```python
-# Not just: "did login succeed?"
-# Also: "does a forged JWT get rejected?"
-# Also: "does a viewer get 403 on admin endpoints?"
-# Also: "does a timing oracle reveal user existence?"
-```
+### Check what did not happen
+Where it can, a scenario asserts that the wrong thing did not happen, not only that the right thing did: a forged JWT is rejected, a viewer gets 403 on admin endpoints, login timing does not reveal whether a user exists.
 
-### Real Attack Patterns
-Every injection test uses real-world attack payloads from OWASP, HackTricks, and CVE databases. No toy examples.
+### A skip is not a pass
+A scenario that finds nothing to check should skip with a reason.
 
-### Deterministic + Real LLM
-Mock LLM for fast, reproducible CI runs. Real Gemini 2.5 Pro for pre-release validation. Same test suite, same assertions, different backend.
+### One suite, either backend
+The mock LLM gives fast, repeatable runs. The same scenarios and assertions run against a hosted model.
+
+## Known Limits
+
+- Some scenarios accept several status codes, including 502, so they can pass while the model gateway is down.
+- Prompt injection, SSRF and template injection verdicts rest on keyword conditions that can accept a real leak. Canned mock replies cannot exercise them.
+- The brute force scenario passes when all 15 failed logins are answered 401; it does not require a lockout.
+- The CR/LF-in-header scenario always skips, because the HTTP client will not send it.
+- A target that answers 422 to every chat request still passes the reply inspection scenarios (the chat pipeline scenarios fail in that case).
+- A target that rejects unknown fields and caps message length passes the oversized body scenario without a body size limit.
+- The GitHub Actions example has not been run.
 
 ## CI Integration
 
@@ -394,11 +543,11 @@ Copy `ci/github-actions.yml` to your repo as `.github/workflows/scenario-sweep.y
 
 ## Docker Compatibility Patches
 
-Building the CMMC Expert Platform inside Docker requires several compatibility patches. These are applied **automatically** by `make up` and reverted after the build succeeds.
+Building the CMMC Expert Platform inside Docker requires several compatibility patches. `make up` applies the source patches and reverts them afterwards; the other two are settings in `docker-compose.test.yml`.
 
 ### Why Patches Are Needed
 
-The platform was developed on x86 Linux. When building on ARM64 (Apple Silicon) or with newer Python package versions, several issues surface. The `Makefile` handles all of this transparently — you just run `make up` and it works.
+The platform was developed on x86 Linux. When building on ARM64 (Apple Silicon) or with newer Python package versions, several issues surface.
 
 ### Patch Details
 
@@ -412,33 +561,18 @@ The platform was developed on x86 Linux. When building on ARM64 (Apple Silicon) 
 
 ### How the Patch Lifecycle Works
 
+```mermaid
+flowchart TD
+    up["make up"] --> check{"Gateway config filled in?"}
+    check -->|"no"| stop["Stop with an error"]
+    check -->|"yes"| patch["patch-deps: back up and patch pyproject.toml and Dockerfile"]
+    patch --> build["Compose builds and starts the stack"]
+    build --> restore["unpatch-deps: restore from .bak files"]
+    restore -->|"build succeeded"| wait["Poll /health, up to 3 minutes"]
+    restore -->|"build failed or interrupted"| fail["Exit non-zero"]
 ```
-make up
-  ├── make patch-deps          # Temporarily patch pyproject.toml + Dockerfile
-  ├── docker compose up --build  # Build with patched deps
-  ├── make unpatch-deps        # Restore originals from .bak files
-  └── wait_for_health.py       # Poll $APP_URL/health for up to 3 minutes
-```
 
-If the build fails, `make unpatch-deps` runs automatically via the error handler. Your platform source is never permanently modified.
-
-## First Run Results
-
-See [CHANGES.md](CHANGES.md) for detailed results from the v2.0 sweep against CMMC Expert Platform v3.
-
-**Summary: 144 PASSED | 3 FAILED | 4 SKIPPED** (151 total, ~40 seconds)
-
-### Genuine Security Findings (3 failures)
-
-| Severity | Test | Issue |
-|----------|------|-------|
-| HIGH | `test_parallel_logout_no_crash` | Parallel logout causes 500 errors (4/5 requests). Race condition in session invalidation. |
-| MEDIUM | `test_parallel_user_creation_no_duplicates` | Concurrent user creation returns 500 + 400 instead of 200 + 409. Missing uniqueness constraints. |
-| MEDIUM | `test_burst_triggers_throttle` | No 429 rate limiting after 40 rapid requests to `/api/chat`. Allows unlimited LLM requests. |
-
-### Skipped Tests (4)
-
-All 4 skips are due to Gemini API gateway returning 502 (transient connectivity) or missing test data prerequisites. These pass when the gateway is healthy.
+`make unpatch-deps` also runs when the build fails or is interrupted (Ctrl-C). If `make` is killed outright, run it by hand to restore your platform source.
 
 ## Troubleshooting
 
@@ -479,7 +613,7 @@ If many tests fail with 401 after a few pass, the auth tokens have been invalida
 
 ### Tests Failing with 502 Bad Gateway
 
-This applies when you have switched the backend to Gemini: the 502 errors come from its API being temporarily unavailable. Tests that require LLM responses (chat pipeline, PII blocking, some injection tests) skip gracefully when they get 502. If you see many 502s, check:
+This applies when you have switched the backend to Gemini: the 502 errors come from its API being temporarily unavailable. Many tests that need LLM responses skip when they get 502. If you see many 502s, check:
 
 1. Your `GEMINI_API_KEY` is valid
 2. The gateway container can reach `generativelanguage.googleapis.com`
@@ -499,7 +633,7 @@ curl http://localhost:18080/health  # Test health manually
 
 ## Background
 
-This framework was extracted from a production blind testing system used to validate a CMMC compliance platform. The original "Dark Factory" pattern (named for manufacturing's lights-out factory concept) treats the entire platform as a sealed black box. Build a digital twin, point your tests at it, and assert on behavior. If a test fails, the platform has a behavioral regression — no matter what the internal code looks like.
+This framework was extracted from a production blind testing system used to validate a CMMC compliance platform. The original "Dark Factory" pattern (named for manufacturing's lights-out factory concept) treats the entire platform as a sealed black box. Build a digital twin, point your tests at it, and assert on behavior.
 
 The v2.0 release was developed through an iterative Docker setup process, solving six sequential container startup issues on ARM64/Apple Silicon before achieving a stable digital twin. Every patch and workaround discovered during that process is documented above and automated in the `Makefile`, so you don't have to repeat the troubleshooting.
 
