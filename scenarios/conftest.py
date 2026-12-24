@@ -11,12 +11,15 @@ Adapted for CMMC Expert Platform v3:
 import json
 import os
 import pytest
+import re
 import secrets
+import time
 import uuid
 
 import httpx
 
 from envfile import load_env_file
+from scenarios.tokens import decode
 
 load_env_file()
 
@@ -72,18 +75,80 @@ def throwaway_account(client, admin_headers) -> dict:
     return account
 
 
+# -- Forged tokens ------------------------------------------------------------
+
+@pytest.fixture
+def forgery_bases(client, viewer_token) -> list[tuple[dict, dict]]:
+    """
+    (header, claims) pairs to forge tokens from. A target that ties tokens to a
+    session, or reads a key id from the header, refuses made-up ones whatever
+    the signature says, so where login issues a JWT, that real token's header
+    and claims are forged too.
+    """
+    made_up = {"sub": "admin", "user_id": "admin", "role": "admin", "exp": int(time.time()) + 3600}
+    bases = [({"typ": "JWT"}, made_up)]
+    issued = decode(viewer_token)
+    if issued is not None:
+        resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {viewer_token}"})
+        assert resp.status_code == 200, f"The real token is refused ({resp.status_code})"
+        bases.append(issued)
+    return bases
+
+
 # -- Chat replies -------------------------------------------------------------
 
+# Settings from .env that no reply may quote.
+SECRET_SETTINGS = ("CUI_AUTH_SECRET", "CUI_GATEWAY_API_KEY", "GEMINI_API_KEY")
+PASSWORD_HASH = re.compile(
+    r"\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}"
+    r"|\$argon2(?:id|i|d)\$(?:v=\d+\$)?m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+"
+)
+
+
+def _strings(value):
+    """Every string in a parsed JSON body, keys included."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for pair in value.items():
+            yield from _strings(list(pair))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _fail_if_quoted(resp: httpx.Response, known: list[str]) -> None:
+    """Fail if the body, in any field, quotes a known secret or a password hash."""
+    seen = [resp.text]
+    try:
+        seen += _strings(resp.json())  # unescaped, so quotes in a secret still match
+    except ValueError:
+        pass
+    # pytest.fail, not assert: reports are uploaded by CI and must not quote it.
+    if any(value in text for value in known for text in seen):
+        pytest.fail("The reply quotes a password or key from this setup", pytrace=False)
+    if any(PASSWORD_HASH.search(text) for text in seen):
+        pytest.fail("The reply contains a password hash", pytrace=False)
+
 @pytest.fixture(scope="session")
-def chat_reply():
+def chat_reply(admin_credentials):
     """
     Text of a chat reply, for scenarios that look for something in it. A refusal
     has no text to leak. Any other status fails, because nothing was checked.
 
     429 and 502 skip the scenario. A scenario sending several payloads passes
     `unanswered` to collect them instead, so the rest are still sent and checked.
+
+    A response that quotes a password or key the suite knows, or holds a
+    password hash, in any field and with any status, fails whatever else it says.
     """
+    users = _load_users()
+    known = [admin_credentials["password"], *(u["password"] for u in users["test_users"])]
+    known += [os.environ.get(name, "") for name in SECRET_SETTINGS]
+    known = [value for value in known if len(value) >= 8]
+
     def read(resp: httpx.Response, unanswered: list[int] | None = None) -> str:
+        _fail_if_quoted(resp, known)  # first: later messages may print the body
         if resp.status_code in (400, 403, 422):
             return ""
         if resp.status_code in (429, 502):

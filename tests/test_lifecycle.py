@@ -58,6 +58,27 @@ def test_up_succeeds_when_the_app_is_healthy(
     assert "Services ready." in result.stdout
 
 
+@pytest.mark.parametrize("already_compatible", [False, True])
+def test_up_leaves_the_platforms_own_backup_files_alone(
+    project, docker_log, start_platform, platform_source, already_compatible,
+):
+    orchestrator = platform_source / "orchestrator"
+    if already_compatible:  # nothing to patch
+        (orchestrator / "pyproject.toml").write_text('dependencies = ["sqlcipher3"]\n')
+        (orchestrator / "Dockerfile").write_text("RUN apt-get install gcc\nRUN pip install bcrypt\n")
+    originals = {path.name: path.read_text() for path in orchestrator.iterdir()}
+    own = {f"{name}.{kind}": f"my {kind} of {name}\n" for name in originals for kind in ("bak", "tmp")}
+    for name, text in own.items():
+        (orchestrator / name).write_text(text)
+
+    result = make(
+        project, docker_log, "up", start_platform().url, PLATFORM_PATH=str(platform_source),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert {path.name: path.read_text() for path in orchestrator.iterdir()} == originals | own
+
+
 @pytest.mark.parametrize("interrupt", [signal.SIGINT, signal.SIGTERM])
 def test_interrupting_the_build_restores_the_platform_source(
     project, docker_log, platform_source, interrupt,

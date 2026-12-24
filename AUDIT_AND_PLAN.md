@@ -244,3 +244,102 @@ Residual limits:
 - A target that answers 422 to every chat request still passes the reply-inspection scenarios; the chat pipeline scenarios fail in that case.
 - `make up` cannot restore the platform source if `make` is killed with SIGKILL.
 - The new shell trap was checked on macOS only.
+
+## 10. Fourth Pass (from commit `b98ae88`)
+
+This pass audited the code again, including the account lockout scenario and the throwaway accounts.
+
+### 10.1 Intent and Completion Criteria
+
+The criteria of section 1 still apply: a passing scenario means the behavior in its name was really exercised, a compliant target can exit 0, and running the sweep must not damage the platform source or expose the test stack. Workflow: `make sweep` (check config, patch source, build, restore source, wait, seed, run scenarios, tear down).
+
+### 10.2 Baseline Health
+
+Measured on a clean export of `b98ae88`, Python 3.12, no target running.
+
+| Check | Command | Result |
+|---|---|---|
+| Self-tests | `pytest tests/ -p no:cacheprovider -o addopts="--tb=short --strict-markers"` | 109 passed |
+| Scenarios collected | `pytest scenarios --collect-only -q -o addopts=` | 151 |
+| Lint | `ruff check --isolated --no-cache .` (ruff 0.15.2) | 1 error (unused import, `test_api_abuse.py`) |
+| Types | `mypy .` (mypy 1.20.1) | 11 errors in 5 files |
+| Shell syntax | `bash -n ci/run-sweep.sh` | OK |
+
+### 10.3 Findings
+
+Line numbers are those of `b98ae88`.
+
+| ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification |
+|---|---|---|---|---|---|---|---|
+| F-35 | P1 | COMPLETED | Data loss | `Makefile:16-45` | The source patches back up to `*.bak` and restore any `*.bak` found. A developer's own `Dockerfile.bak` or `pyproject.toml.bak` is moved over the current file by `make up` or `make clean`, or overwritten by the backup step. `sed -i.tmp` does the same to `*.tmp` files. | Use suffixes only this repo writes | Platform copy that holds its own backup files |
+| F-36 | P1 | COMPLETED | False green | `test_jwt_attacks.py:38-82`, `test_crypto_attacks.py:128-164`, `test_privilege_escalation.py:15-23`, `test_session_management.py:24-35` | Forged tokens carry made-up claims only, and the "expired" token has an invalid signature. A target that ties tokens to a session refuses them whatever its signature or expiry checks do, so unsigned, weakly signed and expired tokens are never tested. | Also forge from the claims of a really issued token; sign an expired one with the configured `CUI_AUTH_SECRET`, after a control | Reference target with each flaw planted |
+| F-18 | P1 (was P2) | COMPLETED | False green | `test_rbac_enforcement.py:23-41` | "Editor can write" only reads, and "viewer cannot write" tries one admin endpoint. A target where viewers can upload, or analysts cannot, passes. | Upload as each role | Reference target with each flaw planted |
+| F-33 | P1 (was P2) | PARTIAL | False green | `scenarios/conftest.py:78-102` and its callers | A chat reply that quotes the admin password or a password hash passes, because the keyword conditions accept it. | Fail any inspected reply that holds a secret the suite knows, or a password hash, without echoing it | Reference target that leaks each |
+| F-37 | P1 | COMPLETED | Boundary | `docker-compose.test.yml:38,71` | Both published ports listen on all interfaces, while the admin password default is public in this repository. Anyone who can reach the host can sign in to the test stack. | Publish on `127.0.0.1` | Compose file check, `docker compose config` |
+| F-38 | P2 | OPEN | False red | `test_denial_of_service.py:81` | The lockout scenario accepts 401, 403, 423 or 429, but the login flood accepts only 401 or 429. A target that answers a locked account with 403 or 423 passes one and fails the other. | Accept the same statuses in both | Reference target answering 423 |
+| F-39 | P3 | OPEN | False red | `test_crypto_attacks.py:106-117` | `test_token_has_sufficient_entropy` requires a three-part JWT, so a target with opaque tokens fails it. | Judge length and uniqueness for opaque tokens | Reference target (its default tokens are opaque) |
+| F-40 | P3 | OPEN | Weak verdict | `test_race_conditions.py:89-167` | Three scenarios assert only that no status is 500, so a missing endpoint passes. | Require an expected status | Reference target without the endpoint |
+| F-25 | P2 | OPEN (section 9 wrongly closed it) | Flakiness | `test_login_ui.py:45-48` | `test_login_screen_visible` still checks visibility without waiting. | Wait for the form | Reference target that renders it late |
+
+### 10.4 Selected Remediation Batch
+
+F-35, F-36, F-18, F-33 (credential leaks only), F-37.
+
+Each item has new self-tests that failed against the `b98ae88` code: the planted flaws passed their scenarios, the platform copy lost its backup files, and both ports were published openly.
+
+What improved:
+
+- **F-35.** Backups are `*.bst-orig` and scratch files `*.bst-tmp`. A developer's `*.bak` and `*.tmp` files survive `make up`.
+- **F-36.** Forgeries carry the header and claims of a really issued token as well as made-up ones. The expiry scenario signs with `CUI_AUTH_SECRET`, checks that the target accepts that signature while current, and skips otherwise.
+- **F-18.** A viewer upload must be refused and an analyst upload must succeed.
+- **F-33.** An inspected chat response that quotes a password or key known to the suite, or holds a password hash, fails in any field, without copying it into the report. The keyword conditions themselves are unchanged.
+- **F-37.** Ports 18000 and 18080 are published on `127.0.0.1`.
+
+### 10.5 Deferred Backlog and Open Product Decisions
+
+Highest first: F-38, F-33 (keyword conditions), F-25, F-16, F-34, F-40, F-39, F-17, F-22, F-23, F-24, F-26.
+
+F-21 is closed: the mock LLM has published no host port since `1696767`.
+
+| ID | Open decision |
+|---|---|
+| OD-2 | Still open (section 5): the XSS scenario accepts a reflected script if the reply also says "blocked". |
+| OD-3 | Resolved by this pass: `test_rbac_enforcement.py` states that viewers are read-only and editors read and write, so document upload is the write that is checked. A platform where only admins add documents must change that line. |
+| OD-6, OD-7 | Still open (section 9.4). |
+
+### 10.6 Independent Review of the Remediation
+
+A separate review agent audited the first version of this diff. Each item was reproduced by a failing self-test or is noted as such, then fixed.
+
+| Problem in the first version | Fix |
+|---|---|
+| A target that ignores expiry made the signed token appear in the reports, where it would be a working credential. | The assertion no longer receives the token |
+| A leaked secret in a reply without a `response` field, or in another field, was printed or missed. | The whole body is checked first |
+| Forgeries replaced the issued token's header, so a target that requires a key id passed them. | The issued header is kept |
+| An upload answered with 202, or repeated content refused as a duplicate, failed the role scenarios. | Any 2xx, and unique content |
+| A reply that only named `$argon2id$` failed as a leaked hash. | A whole hash is required |
+| A one-line port list or host networking would slip past the port check, and leftover `*.bak` backups of earlier versions were not mentioned. | Check extended (no failing case in the current file), README note added |
+
+### 10.7 Final Health
+
+| Check | Baseline (`b98ae88`) | Final |
+|---|---|---|
+| Self-tests (command of 10.2) | 109 passed | 140 passed |
+| Scenarios collected | 151 | 151 |
+| 151 scenarios, isolated stack with the mock LLM | Not run this pass | 148 passed, 3 skipped |
+| `ruff check --isolated --no-cache .` | 1 | 1 (same, pre-existing) |
+| `mypy .` | 11 | 11 (same, pre-existing) |
+| `docker compose config` | Both ports on all interfaces | Both ports on `127.0.0.1` |
+
+Behavior changes to know before adopting:
+
+- Targets that accept unsigned, weakly signed or expired tokens, let viewers upload, refuse analyst uploads, or quote credentials in chat replies now fail.
+- The expired-token scenario is skipped, not passed, without a JWT login token and a matching `CUI_AUTH_SECRET`.
+- The test stack is no longer reachable from other machines.
+- If a build run by the earlier Makefile was killed, restore the platform's `*.bak` files by hand.
+- The demo media in `docs/demo/` was re-recorded from this change set.
+
+Residual limits:
+
+- The port binding was confirmed on newly created containers: both published ports listen on `127.0.0.1` only, with 148 scenarios passed and 3 skipped.
+- Secret checks compare text, so an encoded or paraphrased leak passes.

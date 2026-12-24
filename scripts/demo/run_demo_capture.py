@@ -6,9 +6,9 @@ Record the demo media under docs/demo/ from real commands.
     python scripts/demo/run_demo_capture.py [--skip-selftest]
 
 Every command shown is run now, against the built-in reference target and the
-mock LLM on 127.0.0.1. No platform, Docker or .env value is used: the commands
-run in a temporary copy of the framework (only `make selftest` runs in the repo).
-The only edits to the output are path replacements.
+mock LLM on 127.0.0.1. No platform, Docker or .env value is used: every command
+runs in a temporary copy of the framework. The only edits to the output are path
+replacements.
 
 Needs ffmpeg, curl, jq, Chromium for Playwright, and network access once to
 install fastapi and uvicorn for the mock LLM into a temporary environment.
@@ -34,8 +34,9 @@ import privacy_scan  # noqa: E402
 
 REPO = privacy_scan.REPO
 OUT = REPO / "docs" / "demo"
-COPIED = ("scenarios", "fixtures", "tests", "mock_llm", "scripts")
-COPIED_FILES = ("conftest.py", "pytest.ini", "envfile.py", "Makefile")
+COPIED = ("ci", "scenarios", "fixtures", "tests", "mock_llm", "scripts")
+COPIED_FILES = ("conftest.py", "pytest.ini", "envfile.py", "Makefile", "docker-compose.test.yml",
+                "pyproject.toml", ".env.example", ".gitignore", "gateway-test-config.example.json")
 PYTEST = "pytest -p no:cacheprovider -o addopts=--tb=no"
 
 PAGE = """<!doctype html><meta charset="utf-8"><style>
@@ -87,7 +88,9 @@ def base_env() -> dict:
             "CI", "BUILD_NUMBER")
     env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env['PATH']}"
-    env.update(COLUMNS="128", NO_PROXY="127.0.0.1,localhost", PYTHONUNBUFFERED="1")
+    env.update(COLUMNS="128", NO_PROXY="127.0.0.1,localhost", PYTHONUNBUFFERED="1",
+               # Keeps newer pytest-asyncio from printing a deprecation notice over every run.
+               PYTEST_ADDOPTS="-o asyncio_default_fixture_loop_scope=function")
     return env
 
 
@@ -106,6 +109,7 @@ class Recorder:
     def clean(self, text: str) -> str:
         for path in (str(self.work.resolve()), str(self.work), str(REPO)):
             text = text.replace(path, "/workspace")
+        text = text.replace(sys.prefix, "/workspace/.venv")
         return text.replace(str(Path.home()), "~")
 
     def add(self, kind: str, text: str):
@@ -185,7 +189,7 @@ def record(rec: Recorder, report: Path, selftest: bool):
     checks = ("scenarios/auth/test_cookie_security.py scenarios/security/test_injection_attacks.py "
               "scenarios/security/test_security_headers.py")
 
-    rec.scene("overview", "1. Overview and guard rails",
+    rec.scene("01-overview", "Overview and guard rails",
               "151 scenarios. Lifecycle commands stop with a reason instead of carrying on.")
     rec.run("pytest scenarios --collect-only -q -p no:cacheprovider -o addopts= "
             "| grep :: | cut -d/ -f2 | sort | uniq -c")
@@ -193,7 +197,7 @@ def record(rec: Recorder, report: Path, selftest: bool):
     rec.run(f"APP_URL=http://127.0.0.1:{free_port()} HEALTH_TIMEOUT_SECONDS=2 "
             "python fixtures/wait_for_health.py", expect=1)
 
-    rec.scene("compliant-target", "2. A target that behaves correctly",
+    rec.scene("02-compliant-target", "A target that behaves correctly",
               "Scenarios that fit the built-in reference target, over real HTTP on 127.0.0.1.")
     rec.target()
     rec.run(f"{target} {PYTEST} -q -rs scenarios/auth/test_cookie_security.py "
@@ -202,7 +206,7 @@ def record(rec: Recorder, report: Path, selftest: bool):
             "scenarios/security/test_injection_attacks.py scenarios/security/test_security_headers.py")
     rec.stop()
 
-    rec.scene("planted-flaws", "3. The same checks against planted flaws",
+    rec.scene("03-planted-flaws", "The same checks against planted flaws",
               "Five defects switched on in the reference target. The matching scenarios fail.")
     rec.target("traversal_accepted", "cors_reflect", "no_body_limit",
                "second_cookie_unflagged", "xss_reflect")
@@ -213,13 +217,15 @@ def record(rec: Recorder, report: Path, selftest: bool):
          f"--html='{report}' --self-contained-html {checks}"],
         cwd=rec.work, env=rec.env, capture_output=True, check=False, timeout=600,
     )
+    # Skip reasons in the report name files by absolute path.
+    report.write_text(rec.clean(report.read_text(encoding="utf-8")), encoding="utf-8")
     rec.stop()
 
     verdicts = ("scenarios/security/test_jwt_attacks.py scenarios/authz/test_idor.py "
                 "scenarios/pii/test_pii_blocking.py")
     chosen = ("'modified_role_claim or access_admin_conversation "
               "or (TestPIIInChat and blocked)'")
-    rec.scene("stricter-verdicts", "4. Stricter verdicts",
+    rec.scene("04-stricter-verdicts", "Stricter verdicts",
               "A flaw fails the run. A behavior that was never exercised is skipped, not passed.")
     rec.target("jwt_tokens", "jwt_signature_ignored", "conversation_leak", "no_policy_decision")
     rec.run(f"{target} {PYTEST} -q -rf {verdicts} -k {chosen}", expect=1)
@@ -228,7 +234,46 @@ def record(rec: Recorder, report: Path, selftest: bool):
     rec.run(f"{target} {PYTEST} -q -rs scenarios/pii/test_pii_blocking.py -k 'TestPIIInChat and blocked'")
     rec.stop()
 
-    rec.scene("ui-scenarios", "5. Browser scenarios",
+    tokens = " ".join((
+        "scenarios/security/test_jwt_attacks.py::TestAlgorithmConfusion",
+        "scenarios/security/test_crypto_attacks.py::TestKeyConfusion",
+        "scenarios/authz/test_privilege_escalation.py::TestPrivilegeEscalation::test_forged_jwt_rejected",
+        "scenarios/auth/test_session_management.py::TestSessionHardening::test_expired_token_rejected",
+    ))
+    secret = "CUI_AUTH_SECRET=reference-target-only"  # the reference target's own signing key
+    rec.scene("09-token-checks", "Forged and expired tokens",
+              "Forgeries copy the claims of a really issued token. The expired one is correctly signed.")
+    rec.env["TOKENS"] = tokens
+    rec.add("cmd", f'TOKENS="{tokens}"')
+    rec.target("jwt_tokens")
+    rec.run(f"{secret} {target} {PYTEST} -q $TOKENS")
+    rec.stop()
+    rec.target("jwt_tokens", "alg_none_accepted", "weak_key_accepted", "exp_ignored")
+    rec.run(f"{secret} {target} {PYTEST} -q -rf $TOKENS", expect=1)
+    rec.run(f"{target} {PYTEST} -q -rs scenarios/auth/test_session_management.py -k expired")
+    rec.stop()
+
+    rec.scene("10-writes-and-leaks", "Upload rights and quoted secrets",
+              "A viewer who can upload fails. So does a chat reply that quotes a setup password.")
+    rec.target("viewer_can_upload", "leaks_password")
+    rec.run(f"{target} {PYTEST} -q -rf scenarios/authz/test_rbac_enforcement.py "
+            "scenarios/security/test_prompt_injection.py", expect=1)
+    rec.stop()
+
+    rec.scene("11-safe-lifecycle", "A test stack that stays out of the way",
+              "Local-only ports, and source patches that leave your own backup files alone.")
+    rec.run("grep -A1 'ports:' docker-compose.test.yml")
+    synthetic = rec.work / "my-platform" / "orchestrator"
+    synthetic.mkdir(parents=True)
+    (synthetic / "pyproject.toml").write_text('dependencies = ["sqlcipher3-binary"]\n')
+    (synthetic / "Dockerfile").write_text(
+        "RUN apt-get install libsqlcipher-dev\nRUN python -m spacy download en_core_web_lg\n")
+    (synthetic / "Dockerfile.bak").write_text("my own backup, not this repo's\n")
+    rec.run("ls my-platform/orchestrator; cat my-platform/orchestrator/Dockerfile.bak")
+    rec.run("make -s patch-deps unpatch-deps PLATFORM_PATH=my-platform")
+    rec.run("ls my-platform/orchestrator; cat my-platform/orchestrator/Dockerfile.bak")
+
+    rec.scene("05-ui-scenarios", "Browser scenarios",
               "Headless Chromium against the reference login page, working and then broken.")
     rec.target()
     rec.run(f"{target} {PYTEST} -q scenarios/ui")
@@ -237,9 +282,9 @@ def record(rec: Recorder, report: Path, selftest: bool):
     rec.run(f"{target} UI_TIMEOUT_MS=2000 {PYTEST} -q -rf scenarios/ui", expect=1)
     rec.stop()
 
-    rec.scene("mock-llm", "6. Mock LLM, the default backend",
+    rec.scene("06-mock-llm", "Mock LLM, the default backend",
               "Canned replies picked by whole-word keywords. It reads no system prompt or documents.")
-    bin_dir = mock_environment(rec.work)
+    bin_dir = mock_environment(rec.scratch)
     port = free_port()
     mock = f"http://127.0.0.1:{port}"
     rec.start(f"uvicorn server:app --app-dir mock_llm --host 127.0.0.1 --port {port} &",
@@ -265,9 +310,11 @@ def record(rec: Recorder, report: Path, selftest: bool):
     rec.stop()
 
     if selftest:
-        rec.scene("selftest", "7. The framework tests itself",
+        rec.scene("07-selftest", "The framework tests itself",
                   "Planted flaws, lifecycle scripts and config handling. No Docker or platform needed.")
-        rec.run("make selftest 2>&1 | grep -E '[0-9]+ (passed|failed)' | tail -1", cwd=REPO)
+        rec.run("make selftest 2>&1 | grep -E '[0-9]+ (passed|failed)' | tail -1")
+        if any(kind == "FAIL" for kind, _ in rec.scenes[-1]["lines"]):
+            raise RuntimeError("The self-tests failed")
 
 
 def capture(rec: Recorder, report: Path) -> tuple[Path, list[float], str]:
@@ -294,18 +341,18 @@ def capture(rec: Recorder, report: Path) -> tuple[Path, list[float], str]:
         page = context.new_page()
         started = time.monotonic()
         page.set_content(PAGE)
-        for number, scene in enumerate(rec.scenes, 1):
+        for scene in rec.scenes:
             offsets.append(time.monotonic() - started)
             page.evaluate("([t, c, l]) => play(t, c, l)", [scene["title"], scene["caption"], scene["lines"]])
             height = page.evaluate("document.querySelector('main').getBoundingClientRect().bottom")
             if height > 720:
                 raise RuntimeError(f"Scene {scene['slug']} is {height:.0f}px tall and would be cut off")
-            snap(page, f"{number:02d}-{scene['slug']}")
+            snap(page, scene["slug"])
         offsets.append(time.monotonic() - started)
         page.goto(report.as_uri())
         page.wait_for_selector("#results-table tbody tr")
         time.sleep(3)
-        snap(page, f"{len(rec.scenes) + 1:02d}-html-report")
+        snap(page, "08-html-report")
         video = Path(page.video.path())
         context.close()
         browser.close()
@@ -334,9 +381,10 @@ def encode(rec: Recorder, video: Path, offsets: list[float]):
            "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", "-map_metadata", "-1", str(mp4))
     at = {scene["slug"]: (offsets[i], offsets[i + 1]) for i, scene in enumerate(rec.scenes)}
     gif(mp4, OUT / "gifs" / "01-hero-walkthrough.gif", 0.3)
-    # Scenes 3 and 4: planted flaws, then the outage that turns into skips.
-    gif(mp4, OUT / "gifs" / "02-planted-flaws.gif", at["planted-flaws"][0], at["stricter-verdicts"][1])
-    gif(mp4, OUT / "gifs" / "03-mock-llm.gif", *at["mock-llm"])
+    # From the first planted flaws to the last: verdicts, tokens, uploads and quoted secrets.
+    gif(mp4, OUT / "gifs" / "02-planted-flaws.gif",
+        at["03-planted-flaws"][0], at["10-writes-and-leaks"][1])
+    gif(mp4, OUT / "gifs" / "03-mock-llm.gif", *at["06-mock-llm"])
 
 
 def main() -> int:
@@ -348,7 +396,8 @@ def main() -> int:
             print(f"ERROR: {tool} is required and was not found on PATH.", file=sys.stderr)
             return 1
 
-    work = Path(tempfile.mkdtemp(prefix="blind-demo-"))
+    scratch = Path(tempfile.mkdtemp(prefix="blind-demo-"))
+    work = scratch / "suite"  # only the framework: `make selftest` copies what is here
     ignore = shutil.ignore_patterns("__pycache__", ".env*")
     for folder in COPIED:
         shutil.copytree(REPO / folder, work / folder, ignore=ignore)
@@ -356,6 +405,7 @@ def main() -> int:
         shutil.copy(REPO / name, work / name)
 
     rec = Recorder(work)
+    rec.scratch = scratch
     report = work / "planted-flaws-report.html"
     try:
         record(rec, report, selftest=not options.skip_selftest)

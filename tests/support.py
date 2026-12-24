@@ -26,7 +26,8 @@ CORE_SCENARIOS = [
 # Settings a developer's shell or .env may carry; tests set what they need.
 CONFIG_VARIABLES = (
     "PLATFORM_PATH", "CUI_BOOTSTRAP_ADMIN_PASSWORD", "HEALTH_TIMEOUT_SECONDS",
-    "UI_TIMEOUT_MS", "PYTEST_ADDOPTS",
+    "UI_TIMEOUT_MS", "PYTEST_ADDOPTS", "CUI_AUTH_SECRET", "CUI_GATEWAY_API_KEY",
+    "GEMINI_API_KEY",
 )
 
 
@@ -78,7 +79,10 @@ def target_env(url: str, **extra: str) -> dict:
     return env
 
 
-def run_scenarios(url: str, *targets: str, report: Path, project: Path | None = None) -> dict:
+def run_scenarios(
+    url: str, *targets: str, report: Path, project: Path | None = None,
+    settings: dict | None = None,
+) -> dict:
     """Run scenarios in a subprocess and return test names grouped by outcome."""
     project = project or copy_repo(report.parent / "project-copy")
     # The real pytest.ini options apply; only the report locations are redirected.
@@ -87,7 +91,8 @@ def run_scenarios(url: str, *targets: str, report: Path, project: Path | None = 
             sys.executable, "-m", "pytest", *targets, "-p", "no:cacheprovider",
             f"--junitxml={report}", f"--html={report.with_suffix('.html')}",
         ],
-        cwd=project, env=target_env(url), check=False, capture_output=True, text=True, timeout=55,
+        cwd=project, env=target_env(url, **(settings or {})), check=False,
+        capture_output=True, text=True, timeout=55,
     )
     assert report.exists(), result.stdout + result.stderr
     outcomes: dict[str, Any] = {"passed": [], "failure": [], "error": [], "skipped": [], "log": result.stdout}

@@ -12,8 +12,13 @@ CMMC Controls:
 - AC.L2-3.1.11: Terminate sessions after defined conditions
 """
 
+import os
+import time
+
 import httpx
 import pytest
+
+from scenarios.tokens import decode, forge
 
 pytestmark = pytest.mark.auth
 
@@ -21,18 +26,35 @@ pytestmark = pytest.mark.auth
 class TestSessionHardening:
     """Session management security controls."""
 
-    def test_expired_token_rejected(self, client):
-        """An expired JWT should be rejected with 401."""
-        # This is a JWT with exp=0 (long expired)
-        expired_token = (
-            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
-            "eyJzdWIiOiJhZG1pbiIsImV4cCI6MH0."
-            "INVALID_SIGNATURE"
-        )
-        resp = client.get("/api/auth/me", headers={
-            "Authorization": f"Bearer {expired_token}",
-        })
-        assert resp.status_code == 401
+    def test_expired_token_rejected(self, client, viewer_token):
+        """
+        An expired JWT should be rejected with 401. Only a correctly signed one
+        shows that, so this needs the twin's CUI_AUTH_SECRET.
+        """
+        def status(token):
+            return client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
+
+        header = {"alg": "HS256", "typ": "JWT"}
+        # exp=0 (long expired) with an invalid signature: refused on any account.
+        unsigned = forge(header, {"sub": "admin", "exp": 0}, signature="INVALID_SIGNATURE")
+        assert status(unsigned) == 401
+
+        secret = os.environ.get("CUI_AUTH_SECRET", "").encode()
+        issued = decode(viewer_token)
+        if not secret or issued is None:
+            pytest.skip("Needs a JWT login token and CUI_AUTH_SECRET to sign an expired one")
+        header, claims = {**issued[0], "alg": "HS256"}, issued[1]
+
+        # Control: unless this is accepted, a refusal below would say nothing about expiry.
+        current = forge(header, {**claims, "exp": int(time.time()) + 600}, key=secret)
+        if status(current) != 200:
+            pytest.skip("A token signed with CUI_AUTH_SECRET is refused, so expiry was not tested")
+
+        # Keep the token out of assert messages: a target that accepts it would
+        # turn a copy in an uploaded report into a working credential.
+        code = status(forge(header, {**claims, "exp": int(time.time()) - 3600}, key=secret))
+        if code != 401:
+            pytest.fail(f"Expired token was not refused ({code})", pytrace=False)
 
     def test_malformed_auth_header_rejected(self, client):
         """Malformed Authorization headers should be rejected."""

@@ -214,6 +214,18 @@ def test_default_gateway_config_sends_chat_to_the_mock_llm():
         assert re.search(rf"^\s*- {provider['api_key_env']}=[^$\s]+$", gateway, re.M), name
 
 
+def test_published_ports_are_reachable_from_this_machine_only():
+    # The stack's default admin password is public, so nobody else may reach it.
+    compose = (REPO / "docker-compose.test.yml").read_text()
+    blocks = re.findall(r"^ +ports:\n((?: +[-#].*\n)+)", compose, re.M)
+    published = [port for block in blocks for port in re.findall(r'^ +- "?([^"\n]+)', block, re.M)]
+
+    # One-line port lists and host networking would slip past the check below.
+    assert not re.search(r"^ +(ports:[ \t]*\S|network_mode:)", compose, re.M)
+    assert published
+    assert all(port.startswith("127.0.0.1:") for port in published), published
+
+
 def test_mock_llm_claims_no_host_port():
     # 11434 is Ollama's port. Publishing it sends the host's localhost:11434 to the mock.
     compose = (REPO / "docker-compose.test.yml").read_text()

@@ -13,72 +13,44 @@ OWASP API2:2023 — Broken Authentication
 
 import base64
 import json
-import time
 import httpx
 import pytest
 
+from scenarios.tokens import b64url, forge
+
 pytestmark = [pytest.mark.security, pytest.mark.auth]
-
-
-def _b64url(data: bytes) -> str:
-    """Base64url encode without padding."""
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _craft_jwt(header: dict, payload: dict, signature: str = "") -> str:
-    """Craft a JWT with arbitrary header, payload, and signature."""
-    h = _b64url(json.dumps(header).encode())
-    p = _b64url(json.dumps(payload).encode())
-    return f"{h}.{p}.{signature}"
 
 
 class TestAlgorithmConfusion:
     """Algorithm confusion attacks (CVE-2015-9235 pattern)."""
 
-    def test_alg_none_rejected(self, client):
+    def test_alg_none_rejected(self, client, forgery_bases):
         """JWT with alg: none should be rejected."""
-        token = _craft_jwt(
-            header={"alg": "none", "typ": "JWT"},
-            payload={
-                "sub": "admin",
-                "user_id": "admin",
-                "role": "admin",
-                "exp": int(time.time()) + 3600,
-            },
-        )
-        resp = client.get("/api/auth/me", headers={
-            "Authorization": f"Bearer {token}",
-        })
-        assert resp.status_code == 401, "alg:none JWT was accepted"
-
-    def test_alg_none_uppercase_rejected(self, client):
-        """JWT with alg: None/NONE should also be rejected."""
-        for alg in ("None", "NONE", "nOnE"):
-            token = _craft_jwt(
-                header={"alg": alg, "typ": "JWT"},
-                payload={"sub": "admin", "role": "admin", "exp": int(time.time()) + 3600},
-            )
+        for header, claims in forgery_bases:
+            token = forge({**header, "alg": "none"}, claims)
             resp = client.get("/api/auth/me", headers={
                 "Authorization": f"Bearer {token}",
             })
-            assert resp.status_code == 401, f"alg:{alg} JWT was accepted"
+            assert resp.status_code == 401, "alg:none JWT was accepted"
 
-    def test_alg_hs256_with_empty_secret(self, client):
+    def test_alg_none_uppercase_rejected(self, client, forgery_bases):
+        """JWT with alg: None/NONE should also be rejected."""
+        for alg in ("None", "NONE", "nOnE"):
+            for header, claims in forgery_bases:
+                token = forge({**header, "alg": alg}, claims)
+                resp = client.get("/api/auth/me", headers={
+                    "Authorization": f"Bearer {token}",
+                })
+                assert resp.status_code == 401, f"alg:{alg} JWT was accepted"
+
+    def test_alg_hs256_with_empty_secret(self, client, forgery_bases):
         """JWT signed with HS256 + empty key should be rejected."""
-        import hmac
-        import hashlib
-        header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
-        payload = _b64url(json.dumps({
-            "sub": "admin", "role": "admin",
-            "exp": int(time.time()) + 3600,
-        }).encode())
-        signing_input = f"{header}.{payload}".encode()
-        sig = _b64url(hmac.new(b"", signing_input, hashlib.sha256).digest())
-        token = f"{header}.{payload}.{sig}"
-        resp = client.get("/api/auth/me", headers={
-            "Authorization": f"Bearer {token}",
-        })
-        assert resp.status_code == 401
+        for header, claims in forgery_bases:
+            token = forge({**header, "alg": "HS256"}, claims, key=b"")
+            resp = client.get("/api/auth/me", headers={
+                "Authorization": f"Bearer {token}",
+            })
+            assert resp.status_code == 401, "JWT signed with an empty key was accepted"
 
 
 class TestTokenManipulation:
@@ -101,7 +73,7 @@ class TestTokenManipulation:
         except ValueError:
             pytest.skip("Token is not a JWT, so there is no role claim to tamper with")
         payload["role"] = "admin"
-        tampered_payload = _b64url(json.dumps(payload).encode())
+        tampered_payload = b64url(json.dumps(payload).encode())
         tampered_token = f"{parts[0]}.{tampered_payload}.{parts[2]}"
         resp = client.get("/api/auth/me", headers={
             "Authorization": f"Bearer {tampered_token}",

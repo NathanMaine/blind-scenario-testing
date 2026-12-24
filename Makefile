@@ -10,37 +10,39 @@ help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
+# The backup and scratch names are this repo's own, so that the platform's
+# *.bak and *.tmp files are never read, overwritten or removed.
 patch-deps: ## Patch platform deps for ARM64 build compatibility
 	@test -f "$$PLATFORM_PATH/orchestrator/Dockerfile" || \
 		{ echo "ERROR: PLATFORM_PATH ($$PLATFORM_PATH) has no orchestrator/Dockerfile. Set it in .env." >&2; exit 1; }
 	@if grep -q 'sqlcipher3-binary' "$$PLATFORM_PATH/orchestrator/pyproject.toml"; then \
-		cp "$$PLATFORM_PATH/orchestrator/pyproject.toml" "$$PLATFORM_PATH/orchestrator/pyproject.toml.bak"; \
-		sed -i.tmp 's/sqlcipher3-binary/sqlcipher3/' "$$PLATFORM_PATH/orchestrator/pyproject.toml"; \
-		rm -f "$$PLATFORM_PATH/orchestrator/pyproject.toml.tmp"; \
+		cp "$$PLATFORM_PATH/orchestrator/pyproject.toml" "$$PLATFORM_PATH/orchestrator/pyproject.toml.bst-orig"; \
+		sed -i.bst-tmp 's/sqlcipher3-binary/sqlcipher3/' "$$PLATFORM_PATH/orchestrator/pyproject.toml"; \
+		rm -f "$$PLATFORM_PATH/orchestrator/pyproject.toml.bst-tmp"; \
 		echo "Patched sqlcipher3-binary → sqlcipher3 (ARM64 compat)"; \
 	fi
 	@if ! grep -q 'gcc' "$$PLATFORM_PATH/orchestrator/Dockerfile"; then \
-		cp "$$PLATFORM_PATH/orchestrator/Dockerfile" "$$PLATFORM_PATH/orchestrator/Dockerfile.bak"; \
-		sed -i.tmp 's/libsqlcipher-dev/libsqlcipher-dev gcc/' "$$PLATFORM_PATH/orchestrator/Dockerfile"; \
-		rm -f "$$PLATFORM_PATH/orchestrator/Dockerfile.tmp"; \
+		cp "$$PLATFORM_PATH/orchestrator/Dockerfile" "$$PLATFORM_PATH/orchestrator/Dockerfile.bst-orig"; \
+		sed -i.bst-tmp 's/libsqlcipher-dev/libsqlcipher-dev gcc/' "$$PLATFORM_PATH/orchestrator/Dockerfile"; \
+		rm -f "$$PLATFORM_PATH/orchestrator/Dockerfile.bst-tmp"; \
 		echo "Patched Dockerfile: added gcc for sqlcipher3 source build"; \
 	fi
 	@if ! grep -q 'bcrypt' "$$PLATFORM_PATH/orchestrator/Dockerfile"; then \
-		if [ ! -f "$$PLATFORM_PATH/orchestrator/Dockerfile.bak" ]; then \
-			cp "$$PLATFORM_PATH/orchestrator/Dockerfile" "$$PLATFORM_PATH/orchestrator/Dockerfile.bak"; \
+		if [ ! -f "$$PLATFORM_PATH/orchestrator/Dockerfile.bst-orig" ]; then \
+			cp "$$PLATFORM_PATH/orchestrator/Dockerfile" "$$PLATFORM_PATH/orchestrator/Dockerfile.bst-orig"; \
 		fi; \
-		sed -i.tmp 's|python -m spacy download en_core_web_lg|python -m spacy download en_core_web_lg \&\& pip install --no-cache-dir "bcrypt==4.0.1"|' "$$PLATFORM_PATH/orchestrator/Dockerfile"; \
-		rm -f "$$PLATFORM_PATH/orchestrator/Dockerfile.tmp"; \
+		sed -i.bst-tmp 's|python -m spacy download en_core_web_lg|python -m spacy download en_core_web_lg \&\& pip install --no-cache-dir "bcrypt==4.0.1"|' "$$PLATFORM_PATH/orchestrator/Dockerfile"; \
+		rm -f "$$PLATFORM_PATH/orchestrator/Dockerfile.bst-tmp"; \
 		echo "Patched Dockerfile: pinned bcrypt==4.0.1 (passlib compat)"; \
 	fi
 
 unpatch-deps: ## Restore original platform deps
-	@if [ -f "$$PLATFORM_PATH/orchestrator/pyproject.toml.bak" ]; then \
-		mv "$$PLATFORM_PATH/orchestrator/pyproject.toml.bak" "$$PLATFORM_PATH/orchestrator/pyproject.toml"; \
+	@if [ -f "$$PLATFORM_PATH/orchestrator/pyproject.toml.bst-orig" ]; then \
+		mv "$$PLATFORM_PATH/orchestrator/pyproject.toml.bst-orig" "$$PLATFORM_PATH/orchestrator/pyproject.toml"; \
 		echo "Restored pyproject.toml"; \
 	fi
-	@if [ -f "$$PLATFORM_PATH/orchestrator/Dockerfile.bak" ]; then \
-		mv "$$PLATFORM_PATH/orchestrator/Dockerfile.bak" "$$PLATFORM_PATH/orchestrator/Dockerfile"; \
+	@if [ -f "$$PLATFORM_PATH/orchestrator/Dockerfile.bst-orig" ]; then \
+		mv "$$PLATFORM_PATH/orchestrator/Dockerfile.bst-orig" "$$PLATFORM_PATH/orchestrator/Dockerfile"; \
 		echo "Restored Dockerfile"; \
 	fi
 

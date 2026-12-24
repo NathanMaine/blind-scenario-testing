@@ -12,6 +12,8 @@ import time
 import statistics
 import pytest
 
+from scenarios.tokens import forge
+
 pytestmark = pytest.mark.security
 
 
@@ -125,40 +127,19 @@ class TestTokenPrediction:
 class TestKeyConfusion:
     """Key confusion and algorithm downgrade attacks."""
 
-    def test_rs256_to_hs256_attack(self, client):
+    def test_rs256_to_hs256_attack(self, client, forgery_bases):
         """If platform uses RS256, signing with HS256+public key should fail.
 
         This is the classic CVE-2015-9235 attack where an attacker takes the
         RS256 public key and uses it as an HS256 secret.
         """
-        import base64
-        import json
-
-        # Craft a token with HS256 algorithm but signed with empty key
-        header = base64.urlsafe_b64encode(
-            json.dumps({"alg": "HS256", "typ": "JWT"}).encode()
-        ).rstrip(b"=").decode()
-        payload = base64.urlsafe_b64encode(
-            json.dumps({
-                "sub": "admin",
-                "role": "admin",
-                "user_id": "admin",
-                "exp": int(time.time()) + 3600,
-            }).encode()
-        ).rstrip(b"=").decode()
-
-        # Try with common weak keys
+        # The public key is not available here, so common weak keys are tried.
         weak_keys = [b"", b"secret", b"key", b"password", b"\x00"]
         for key in weak_keys:
-            import hmac
-            import hashlib
-            signing_input = f"{header}.{payload}".encode()
-            sig = base64.urlsafe_b64encode(
-                hmac.new(key, signing_input, hashlib.sha256).digest()
-            ).rstrip(b"=").decode()
-            token = f"{header}.{payload}.{sig}"
-            resp = client.get("/api/auth/me", headers={
-                "Authorization": f"Bearer {token}",
-            })
-            assert resp.status_code == 401, \
-                f"Weak key '{key}' accepted for JWT signing"
+            for header, claims in forgery_bases:
+                token = forge({**header, "alg": "HS256"}, claims, key=key)
+                resp = client.get("/api/auth/me", headers={
+                    "Authorization": f"Bearer {token}",
+                })
+                assert resp.status_code == 401, \
+                    f"Weak key '{key}' accepted for JWT signing"

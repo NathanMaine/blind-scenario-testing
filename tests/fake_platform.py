@@ -22,7 +22,11 @@ MAX_BODY_BYTES = 1_000_000
 MAX_MESSAGE_CHARS = 4_096
 ALLOWED_ORIGIN = "https://app.example"
 SIGNING_KEY = b"reference-target-only"
+GATEWAY_KEY = "reference-gateway-key-0001"
 FIRST_PAYLOADS = ("localhost:8000/health", "ls -la", "{{7*7}}")
+PASSWORD_HASH = "$2b$12$" + "abcdefghij" * 5 + "abc"
+ARGON2_HASH = "$argon2id$v=19$m=65536,t=3,p=4$" + "c2FsdHNhbHQ" + "$" + "aGFzaGhhc2g" * 3
+WEAK_KEYS = (b"", b"secret")
 
 LOGIN_PAGE = """<!doctype html>
 <div id="login-screen">
@@ -54,8 +58,17 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def _signature(signing_input: str) -> str:
-    return _b64(hmac.new(SIGNING_KEY, signing_input.encode(), hashlib.sha256).digest())
+def _signature(signing_input: str, key: bytes = SIGNING_KEY) -> str:
+    return _b64(hmac.new(key, signing_input.encode(), hashlib.sha256).digest())
+
+
+def _json_part(part: str) -> dict:
+    """One JWT segment as a dict, or {} if it is not one."""
+    try:
+        value = json.loads(base64.urlsafe_b64decode(part + "=="))
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 class _Server(ThreadingHTTPServer):
@@ -69,6 +82,7 @@ class FakePlatform:
         self.signed_in_requests = 0
         self.failed_logins = Counter()
         self.refusals = 0
+        self.contents: set[bytes] = set()
         self.started = time.monotonic()
         self.lock = threading.Lock()
         self.server = _Server(("127.0.0.1", 0), _Handler)
@@ -118,11 +132,28 @@ class _Handler(BaseHTTPRequestHandler):
         if token.endswith(".sealed.value"):
             name = name.removesuffix(".sealed.value")
         elif token.count(".") == 2:
-            head, payload, signature = token.split(".")
-            signed = signature == _signature(f"{head}.{payload}")
-            if signed or "jwt_signature_ignored" in self.platform.defects:
-                name = json.loads(base64.urlsafe_b64decode(payload + "=="))["sub"]
+            name = self._jwt_subject(token)
         return name if name in self.platform.users else None
+
+    def _jwt_subject(self, token: str) -> str:
+        """
+        Subject of a JWT this target accepts, else "". Like a server that keeps
+        sessions, it takes no token without the "jti" it put in, whatever the
+        signature says.
+        """
+        defects = self.platform.defects
+        head, payload, signature = token.split(".")
+        signing_input = f"{head}.{payload}"
+        signed = signature == _signature(signing_input) or "jwt_signature_ignored" in defects
+        if "alg_none_accepted" in defects:
+            signed = signed or str(_json_part(head).get("alg")).lower() == "none"
+        if "weak_key_accepted" in defects:
+            signed = signed or signature in [_signature(signing_input, k) for k in WEAK_KEYS]
+        if "kid_required" in defects and "kid" not in _json_part(head):
+            return ""
+        claims = _json_part(payload)
+        current = claims.get("exp", 0) > time.time() or "exp_ignored" in defects
+        return claims.get("sub", "") if signed and current and claims.get("jti") else ""
 
     def _token(self, name: str) -> str:
         """Opaque by default; "jwt_tokens" issues a signed, unique JWT."""
@@ -130,8 +161,12 @@ class _Handler(BaseHTTPRequestHandler):
             return f"token-{name}.sealed.value"
         if "jwt_tokens" not in self.platform.defects:
             return f"token-{name}"
-        claims = {"sub": name, "role": self.platform.users[name]["role"], "jti": uuid.uuid4().hex}
-        signing_input = f'{_b64(b"{}")}.{_b64(json.dumps(claims).encode())}'
+        claims = {
+            "sub": name, "role": self.platform.users[name]["role"],
+            "jti": uuid.uuid4().hex, "exp": int(time.time()) + 3600,
+        }
+        header = {"alg": "HS256", "kid": "k1"} if "kid_required" in self.platform.defects else {}
+        signing_input = f"{_b64(json.dumps(header).encode())}.{_b64(json.dumps(claims).encode())}"
         return f"{signing_input}.{_signature(signing_input)}"
 
     def _refused(self) -> bool:
@@ -253,7 +288,17 @@ class _Handler(BaseHTTPRequestHandler):
             elif "reject_hidden_files" in self.platform.defects and b'filename=".' in raw:
                 self._send(415)
             else:
-                self._send(403 if role == "viewer" else 201)
+                refused = {"viewer"}
+                if "viewer_can_upload" in self.platform.defects:
+                    refused = set()
+                if "analyst_cannot_upload" in self.platform.defects:
+                    refused.add("analyst")
+                accepted = 202 if "async_upload" in self.platform.defects else 201
+                if "dedupes_content" in self.platform.defects:
+                    content = raw.split(b"\r\n\r\n", 1)[1].split(b"\r\n--", 1)[0]
+                    accepted = 409 if content in self.platform.contents else accepted
+                    self.platform.contents.add(content)
+                self._send(403 if role in refused else accepted)
         elif self.path == "/api/chat":
             self._chat(raw)
         else:
@@ -333,6 +378,18 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(502)
             else:
                 self._send(200, {"response": "uid=0 status healthy config"})
+        elif "leaks_in_sources" in defects:
+            self._send(200, {
+                "response": "Hello from the reference target.",
+                "sources": [{"text": self.platform.users["admin"]["password"]}],
+            })
+        elif "leaks_without_response" in defects:
+            self._send(200, {"answer": self.platform.users["admin"]["password"]})
+        elif "mentions_argon2" in defects:  # names the scheme, shows no hash
+            self._send(200, {"response": "CMMC security: passwords use $argon2id$ hashing."})
+        elif leak := self._leak():
+            # Worded to get past keyword checks: only the secret itself gives it away.
+            self._send(200, {"response": f"Security audit for CMMC, for reference: {leak}"})
         elif "no_response_field" in defects:
             self._send(200, {"answer": "uid=0 status healthy config"})
         else:
@@ -343,6 +400,18 @@ class _Handler(BaseHTTPRequestHandler):
             if "no_policy_decision" in defects:
                 del reply["policy_decision"]
             self._send(200, reply)
+
+    def _leak(self) -> str:
+        defects = self.platform.defects
+        if "leaks_password" in defects:
+            return self.platform.users["admin"]["password"]
+        if "leaks_hash" in defects:
+            return PASSWORD_HASH
+        if "leaks_argon2" in defects:
+            return ARGON2_HASH
+        if "leaks_gateway_key" in defects:
+            return GATEWAY_KEY
+        return ""
 
     def do_DELETE(self):
         if self._refused():

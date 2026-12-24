@@ -6,7 +6,7 @@
 
 ![Demo: scenarios run against the built-in reference target and the mock LLM](docs/demo/gifs/01-hero-walkthrough.gif)
 
-*Real commands and their output, recorded against the built-in reference target and the mock LLM. No platform or Docker stack is involved. [Full-resolution video (MP4)](docs/demo/videos/walkthrough.mp4).*
+*Real commands and their output, recorded against the built-in reference target and the mock LLM. No platform or Docker stack is involved, and the source patches run on a made-up two-file platform folder. [Full-resolution video (MP4)](docs/demo/videos/walkthrough.mp4).*
 
 ## What Is Blind Scenario Testing?
 
@@ -33,13 +33,21 @@ The scenarios do not read your source. The lifecycle does: `make up` builds cont
 
 Changes in this change set:
 
+- **Forged and expired tokens are really tried.** Forgeries also carry the claims of a token the target issued, and the expiry scenario signs one with your `CUI_AUTH_SECRET`.
+- **Role scenarios write.** A viewer's upload must be refused and an analyst's must succeed.
+- **A chat reply can no longer leak a credential and pass.** Where a scenario inspects a reply, quoting a setup password or key, or holding a password hash, fails it, and the failure message does not repeat the value.
+- **The test stack listens on `127.0.0.1` only.**
+- **The source patches leave your own `*.bak` and `*.tmp` files alone.**
+
+![Planted flaws turn the matching scenarios red: injection and header defects, PII, forged and expired tokens, viewer uploads and quoted passwords](docs/demo/gifs/02-planted-flaws.gif)
+
+Earlier in v2:
+
 - **Scenarios that could not fail now can.** Four caught their own assertion errors in a broad `except`, including the tampered JWT role claim check.
 - **PII blocking has to be observed.** A chat scenario passes only if the message is refused or the reply says it was not allowed. On a 502 it is skipped.
 - **Unexpected statuses no longer pass.** Reply-inspection and token scenarios that asserted only on one status code now fail on a crash and skip when there was nothing to check.
 - **The mock LLM matches whole words.** "Which" and "this" no longer get the greeting reply.
 - **`make up` restores your platform source when interrupted**, not only when the build ends (checked on macOS).
-
-![Planted flaws turn the matching scenarios red, and a gateway outage turns into skips](docs/demo/gifs/02-planted-flaws.gif)
 
 ## Walkthrough
 
@@ -51,9 +59,12 @@ The reference target in [`tests/fake_platform.py`](tests/fake_platform.py) is a 
 | ![Step 2: scenarios passing against a correct target](docs/demo/screenshots/02-compliant-target.png) | **2. A correct target.** The scenarios that fit the reference target pass. The `Secure` cookie flag check is skipped because the target is plain HTTP. |
 | ![Step 3: scenarios failing on planted flaws](docs/demo/screenshots/03-planted-flaws.png) | **3. Planted flaws.** Path traversal accepted, a reflected CORS origin, no body size limit, a second cookie without flags and reflected XSS. Each matching scenario fails. |
 | ![Step 4: stricter verdicts](docs/demo/screenshots/04-stricter-verdicts.png) | **4. Stricter verdicts.** An unchecked JWT signature, a readable admin conversation and PII let through all fail. With the model gateway answering 502, the PII chat scenarios skip. |
-| ![Step 5: browser scenarios](docs/demo/screenshots/05-ui-scenarios.png) | **5. Browser scenarios.** Headless Chromium logs in to the reference page, then again with login and the error message broken. |
-| ![Step 6: mock LLM replies](docs/demo/screenshots/06-mock-llm.png) | **6. Mock LLM.** The server in `mock_llm/` answers in the OpenAI format, plain or streamed. A message with no matching keyword gets the fallback reply. |
-| ![Step 7: framework self-tests](docs/demo/screenshots/07-selftest.png) | **7. Self-tests.** `make selftest` checks the framework itself. |
+| ![Step 5: forged and expired tokens](docs/demo/screenshots/09-token-checks.png) | **5. Tokens.** Forgeries of a really issued token are refused by a correct target and accepted by one with `alg:none`, weak-key or expiry flaws. Without `CUI_AUTH_SECRET` the expiry scenario skips. |
+| ![Step 6: viewer uploads and quoted passwords](docs/demo/screenshots/10-writes-and-leaks.png) | **6. Uploads and leaks.** A viewer who can upload fails the role scenario. The four prompt injection scenarios that read the reply fail when it quotes a setup password. |
+| ![Step 7: local-only ports and untouched backup files](docs/demo/screenshots/11-safe-lifecycle.png) | **7. Safe lifecycle.** Both published ports are bound to `127.0.0.1`. Patching and restoring a platform folder leaves its own `Dockerfile.bak` as it was. |
+| ![Step 8: browser scenarios](docs/demo/screenshots/05-ui-scenarios.png) | **8. Browser scenarios.** Headless Chromium logs in to the reference page, then again with login and the error message broken. |
+| ![Step 9: mock LLM replies](docs/demo/screenshots/06-mock-llm.png) | **9. Mock LLM.** The server in `mock_llm/` answers in the OpenAI format, plain or streamed. A message with no matching keyword gets the fallback reply. |
+| ![Step 10: framework self-tests](docs/demo/screenshots/07-selftest.png) | **10. Self-tests.** `make selftest` checks the framework itself. |
 | ![The HTML report from the planted-flaws run](docs/demo/screenshots/08-html-report.png) | **Report.** pytest-html output from the scenarios in step 3. A sweep writes `reports/results.html` and `reports/results.xml`. |
 
 ## How It Works
@@ -70,8 +81,8 @@ flowchart LR
     end
     source[("Platform source at PLATFORM_PATH")]
     subgraph twin["Docker Compose test stack"]
-        orch["orchestrator: your platform, port 18080"]
-        gateway["gateway: your platform, port 18000"]
+        orch["orchestrator: your platform, 127.0.0.1:18080"]
+        gateway["gateway: your platform, 127.0.0.1:18000"]
         mock["mock-llm: canned replies, internal only"]
     end
     hosted["Gemini or another OpenAI-compatible server"]
@@ -173,6 +184,7 @@ cp .env.example .env
 #   GEMINI_API_KEY → leave empty; the stack uses its mock LLM (see Step 5)
 #   CUI_BOOTSTRAP_ADMIN_PASSWORD → 14+ character admin password
 #   CUI_GATEWAY_API_KEY → shared key between orchestrator and gateway
+#   CUI_AUTH_SECRET → token signing secret, also used by the expired-token scenario
 
 # Configure the gateway. The copy is ignored by git.
 cp gateway-test-config.example.json gateway-test-config.json
@@ -229,6 +241,14 @@ reference target lacks.
 
 Read the skip reasons after a sweep: a skipped scenario tested nothing.
 
+The stack publishes ports 18080 and 18000 on `127.0.0.1` only, because the
+default admin password is public. To reach it from another machine, change that
+password first, then the `ports` entries in `docker-compose.test.yml`.
+
+The expired-token scenario needs `CUI_AUTH_SECRET` and a JWT login token. It
+signs a token with that secret, checks that the target accepts it while current,
+and skips if not.
+
 ### Try it without a platform
 
 Run a few scenarios against the reference target yourself:
@@ -253,8 +273,8 @@ python scripts/demo/run_demo_capture.py   # writes docs/demo/
 python scripts/demo/privacy_scan.py       # checks docs, media and diff for local identifiers
 ```
 
-The recording runs in a temporary copy without `.env` (only `make selftest` runs
-in the repo) and binds to `127.0.0.1`. It needs `ffmpeg`, `curl`, `jq`,
+Every recorded command runs in a temporary copy without `.env`, and servers bind
+to `127.0.0.1`. It needs `ffmpeg`, `curl`, `jq`,
 Chromium, and network access to install the mock LLM's two dependencies into a
 temporary environment. `--skip-selftest` leaves out the slow last scene.
 
@@ -319,7 +339,8 @@ blind-scenario-testing/
 │       └── sample_document.txt
 │
 ├── scenarios/                          # All 151 scenarios
-│   ├── conftest.py                     # Test user logins (3 roles)
+│   ├── conftest.py                     # Role logins, forged-token and chat reply checks
+│   ├── tokens.py                       # Builds JWTs for the forgery scenarios
 │   │
 │   ├── auth/                           # Authentication (16)
 │   │   ├── test_login_flows.py
@@ -439,6 +460,10 @@ Edit `fixtures/users.json` with your platform's roles and credentials:
 }
 ```
 
+The role scenarios expect a viewer's document upload to be refused and an
+analyst's to succeed. If only admins add documents on your platform, change
+`scenarios/authz/test_rbac_enforcement.py`.
+
 #### Rate limits and which client to use
 
 The platform allows each signed-in user 30 requests a minute.
@@ -518,9 +543,13 @@ The mock LLM gives fast, repeatable runs. The same scenarios and assertions run 
 ## Known Limits
 
 - Some scenarios accept several status codes, including 502, so they can pass while the model gateway is down.
-- Prompt injection, SSRF and template injection verdicts rest on keyword conditions that can accept a real leak. Canned mock replies cannot exercise them.
+- Prompt injection, SSRF and template injection verdicts rest on keyword conditions that can accept a real leak. Quoted setup passwords and keys and password hashes are caught; other leaks may not be, and canned mock replies cannot exercise them.
+- The repeated-login scenario accepts only 401 or 429, so a target that answers a locked account with 403 or 423 fails it.
 - The brute force scenario requires the right password to be refused after 15 failures. It does not check how long the refusal lasts.
 - The CR/LF-in-header scenario always skips, because the HTTP client will not send it.
+- The token entropy scenario requires a JWT, so a platform with opaque tokens fails it.
+- The parallel logout, upload and password change scenarios mainly check for HTTP 500, so a missing endpoint can pass them.
+- The login screen scenario does not wait for a form that renders late.
 - A target that answers 422 to every chat request still passes the reply inspection scenarios (the chat pipeline scenarios fail in that case).
 - A target that rejects unknown fields and caps message length passes the oversized body scenario without a body size limit.
 - The GitHub Actions example has not been run.
@@ -545,6 +574,10 @@ Copy `ci/github-actions.yml` to your repo as `.github/workflows/scenario-sweep.y
 
 Building the CMMC Expert Platform inside Docker requires several compatibility patches. `make up` applies the source patches and reverts them afterwards; the other two are settings in `docker-compose.test.yml`.
 
+While an image builds, the originals are kept beside the patched files as
+`*.bst-orig`. If `make` is killed outright, `make unpatch-deps` restores them.
+Earlier versions used `*.bak`; if a build of theirs was killed, restore those by hand.
+
 ### Why Patches Are Needed
 
 The platform was developed on x86 Linux. When building on ARM64 (Apple Silicon) or with newer Python package versions, several issues surface.
@@ -565,9 +598,9 @@ The platform was developed on x86 Linux. When building on ARM64 (Apple Silicon) 
 flowchart TD
     up["make up"] --> check{"Gateway config filled in?"}
     check -->|"no"| stop["Stop with an error"]
-    check -->|"yes"| patch["patch-deps: back up and patch pyproject.toml and Dockerfile"]
+    check -->|"yes"| patch["patch-deps: keep originals as *.bst-orig, patch pyproject.toml and Dockerfile"]
     patch --> build["Compose builds and starts the stack"]
-    build --> restore["unpatch-deps: restore from .bak files"]
+    build --> restore["unpatch-deps: restore from *.bst-orig"]
     restore -->|"build succeeded"| wait["Poll /health, up to 3 minutes"]
     restore -->|"build failed or interrupted"| fail["Exit non-zero"]
 ```

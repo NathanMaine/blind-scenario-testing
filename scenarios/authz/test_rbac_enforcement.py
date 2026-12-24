@@ -6,9 +6,21 @@ Customize the endpoints and expected permissions for your platform's
 role hierarchy.
 """
 
+import uuid
+
 import pytest
 
 pytestmark = pytest.mark.authz
+
+
+def _upload(client, headers):
+    """Add a small document, the write that editors have and viewers do not."""
+    unique = uuid.uuid4().hex  # in the text too: some targets refuse repeated content
+    content = f"RBAC scenario note {unique}".encode()
+    return client.post(
+        "/api/documents", files={"file": (f"rbac_{unique[:8]}.txt", content, "text/plain")},
+        headers=headers,
+    )
 
 
 class TestViewerPermissions:
@@ -30,6 +42,9 @@ class TestViewerPermissions:
         }, headers=viewer_headers)
         assert resp.status_code == 403
 
+        resp = _upload(client, viewer_headers)
+        assert resp.status_code == 403, f"Viewer upload was not refused ({resp.status_code})"
+
 
 class TestEditorPermissions:
     """Editors should have read + write but not admin access."""
@@ -39,6 +54,10 @@ class TestEditorPermissions:
         # Customize: replace with your editor-accessible write endpoint
         resp = client.get("/api/documents", headers=editor_headers)
         assert resp.status_code == 200
+
+        # Customize: if only admins add documents on your platform, change this.
+        resp = _upload(client, editor_headers)
+        assert resp.is_success, f"Editor upload failed ({resp.status_code})"
 
     def test_editor_cannot_admin(self, client, editor_headers):
         """Editor should not be able to perform admin actions."""

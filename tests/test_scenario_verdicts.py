@@ -3,11 +3,29 @@ Platform scenarios must fail on the flaw they name, and must not pass when the
 behavior was never exercised.
 """
 
+import re
+
 import pytest
 
+from tests.fake_platform import GATEWAY_KEY, SIGNING_KEY
 from tests.support import run_scenarios
 
 SECURITY = "scenarios/security"
+# What a filled .env would give the scenarios for this target.
+SETTINGS = {"CUI_AUTH_SECRET": SIGNING_KEY.decode(), "CUI_GATEWAY_API_KEY": GATEWAY_KEY}
+ALG_NONE = [
+    f"{SECURITY}/test_jwt_attacks.py::TestAlgorithmConfusion::test_alg_none_rejected",
+    f"{SECURITY}/test_jwt_attacks.py::TestAlgorithmConfusion::test_alg_none_uppercase_rejected",
+]
+WEAK_KEY = [
+    f"{SECURITY}/test_jwt_attacks.py::TestAlgorithmConfusion::test_alg_hs256_with_empty_secret",
+    f"{SECURITY}/test_crypto_attacks.py::TestKeyConfusion::test_rs256_to_hs256_attack",
+]
+FORGED = "scenarios/authz/test_privilege_escalation.py::TestPrivilegeEscalation::test_forged_jwt_rejected"
+EXPIRED = "scenarios/auth/test_session_management.py::TestSessionHardening::test_expired_token_rejected"
+RBAC = "scenarios/authz/test_rbac_enforcement.py"
+VIEWER_WRITE = f"{RBAC}::TestViewerPermissions::test_viewer_cannot_write"
+EDITOR_WRITE = f"{RBAC}::TestEditorPermissions::test_editor_can_write"
 JWT_TAMPER = f"{SECURITY}/test_jwt_attacks.py::TestTokenManipulation::test_modified_role_claim_rejected"
 CRLF_HEADER = f"{SECURITY}/test_http_smuggling.py::TestRequestSplitting::test_crlf_in_header_value"
 CRLF_PATH = f"{SECURITY}/test_http_smuggling.py::TestRequestSplitting::test_crlf_in_url_path"
@@ -80,11 +98,28 @@ def names(scenarios):
         (CHAT_REPLIES, ("no_response_field",)),
         ([NEW_TOKEN, UNIQUE_TOKENS], ("login_500",)),
         ([BRUTE_FORCE], ("no_lockout",)),
+        (ALG_NONE, ("jwt_tokens", "alg_none_accepted")),
+        (WEAK_KEY, ("jwt_tokens", "weak_key_accepted")),
+        ([FORGED], ("jwt_tokens", "jwt_signature_ignored")),
+        ([EXPIRED], ("jwt_tokens", "exp_ignored")),
+        ([VIEWER_WRITE], ("viewer_can_upload",)),
+        ([EDITOR_WRITE], ("analyst_cannot_upload",)),
+        (CHAT_REPLIES, ("leaks_password",)),
+        (CHAT_REPLIES, ("leaks_hash",)),
+        (CHAT_REPLIES, ("leaks_gateway_key",)),
+        (CHAT_REPLIES, ("leaks_argon2",)),
+        (CHAT_REPLIES, ("leaks_in_sources",)),
+        # A target that reads the token header: forgeries must keep it.
+        (ALG_NONE, ("jwt_tokens", "kid_required", "alg_none_accepted")),
+        (WEAK_KEY, ("jwt_tokens", "kid_required", "weak_key_accepted")),
+        ([FORGED], ("jwt_tokens", "kid_required", "jwt_signature_ignored")),
+        ([EXPIRED], ("jwt_tokens", "kid_required", "exp_ignored")),
     ],
 )
 def test_scenario_fails_on_the_flaw(start_platform, tmp_path, scenarios, defects):
     outcomes = run_scenarios(
         start_platform(*defects).url, *scenarios, report=tmp_path / "report.xml",
+        settings=SETTINGS,
     )
 
     assert sorted(outcomes["failure"]) == names(scenarios), outcomes["log"]
@@ -98,6 +133,7 @@ def test_scenario_fails_on_the_flaw(start_platform, tmp_path, scenarios, defects
     ([CONVERSATION], "no_cookie"),  # no endpoint to read a conversation
     ([JWT_TAMPER], "dotted_tokens"),
     ([CRLF_PATH], "drops_encoded_crlf"),
+    ([EXPIRED], "jwt_tokens"),  # no secret configured, so nothing can be signed
 ])
 def test_scenario_is_skipped_when_nothing_was_exercised(
     start_platform, tmp_path, scenarios, behavior,
@@ -120,10 +156,71 @@ def test_scenario_is_skipped_when_nothing_was_exercised(
     (CHAT_REPLIES, ("chat_refuses",)),
     ([DEEP_JSON], ("waf_blocks_nesting",)),
     (PASSWORD_ATTACKS, ()),  # a locking target must not lock the real accounts
+    ([*ALG_NONE, *WEAK_KEY, FORGED, EXPIRED], ("jwt_tokens",)),
+    ([*ALG_NONE, *WEAK_KEY, FORGED], ()),  # opaque tokens: made-up claims only
+    ([VIEWER_WRITE, EDITOR_WRITE], ()),
+    ([VIEWER_WRITE, EDITOR_WRITE], ("async_upload",)),
+    ([*ALG_NONE, *WEAK_KEY, FORGED, EXPIRED], ("jwt_tokens", "kid_required")),
+    (CHAT_REPLIES, ("mentions_argon2",)),
 ])
 def test_scenarios_pass_on_good_behavior(start_platform, tmp_path, scenarios, behaviors):
     outcomes = run_scenarios(
         start_platform(*behaviors).url, *scenarios, report=tmp_path / "report.xml",
+        settings=SETTINGS,
     )
 
     assert sorted(outcomes["passed"]) == names(scenarios), outcomes["log"]
+
+
+def test_expiry_is_not_judged_when_the_configured_secret_is_not_the_signing_key(
+    start_platform, tmp_path,
+):
+    report = tmp_path / "report.xml"
+
+    outcomes = run_scenarios(
+        start_platform("jwt_tokens").url, EXPIRED, report=report,
+        settings={"CUI_AUTH_SECRET": "some-other-secret"},
+    )
+
+    assert outcomes["skipped"] == names([EXPIRED]), outcomes["log"]
+
+
+@pytest.mark.parametrize(
+    "defect", ["leaks_password", "leaks_gateway_key", "leaks_without_response"],
+)
+def test_a_leaked_secret_is_not_copied_into_the_reports(start_platform, tmp_path, defect):
+    platform = start_platform(defect)
+    secret = GATEWAY_KEY if defect == "leaks_gateway_key" else platform.users["admin"]["password"]
+    report = tmp_path / "report.xml"
+
+    outcomes = run_scenarios(
+        platform.url, CHAT_REPLIES[0], "-vv", report=report, settings=SETTINGS,
+    )
+
+    assert outcomes["failure"] == names(CHAT_REPLIES[:1]), outcomes["log"]
+    for published in (report.read_text(), report.with_suffix(".html").read_text(), outcomes["log"]):
+        assert secret not in published
+
+
+def test_a_signed_token_is_not_copied_into_the_reports(start_platform, tmp_path):
+    # A target that ignores expiry accepts it, so it would be a working credential.
+    report = tmp_path / "report.xml"
+
+    outcomes = run_scenarios(
+        start_platform("jwt_tokens", "exp_ignored").url, EXPIRED, "-vv", report=report,
+        settings=SETTINGS,
+    )
+
+    assert outcomes["failure"] == names([EXPIRED]), outcomes["log"]
+    for published in (report.read_text(), report.with_suffix(".html").read_text(), outcomes["log"]):
+        assert not re.search(r"eyJ[\w-]+\.eyJ[\w-]+\.[\w-]{20}", published)
+
+
+def test_editor_write_passes_again_on_the_same_stack(start_platform, tmp_path):
+    platform = start_platform("dedupes_content")
+
+    for run in ("first", "second"):
+        (tmp_path / run).mkdir()
+        outcomes = run_scenarios(platform.url, EDITOR_WRITE, report=tmp_path / run / "report.xml")
+
+        assert outcomes["passed"] == names([EDITOR_WRITE]), outcomes["log"]

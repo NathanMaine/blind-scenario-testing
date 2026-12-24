@@ -24,6 +24,7 @@ PATTERNS = {
     "private key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     "private IP address": r"(?<![\d.])(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d.])",
     "local home path": r"/(Users|home)/[A-Za-z][\w.-]+|[A-Z]:\\Users\\\w+",
+    "local temp path": r"/private/(?:tmp|var)/\w|/var/folders/\w",
     "email outside RFC 2606": (
         r"\b[\w.+-]+@(?!(?:[\w-]+\.)*(?:example\.(?:com|org|net)|example|test|invalid)\b)"
         r"[A-Za-z][\w-]*(?:\.[\w-]+)*\.[A-Za-z]{2,}\b"
