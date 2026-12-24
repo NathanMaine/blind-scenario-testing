@@ -16,8 +16,6 @@ services:
   mock-llm:
     build: ./mock_llm
     container_name: dark-factory-mock-llm
-    ports:
-      - "11434:11434"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:11434/')"]
       interval: 5s

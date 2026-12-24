@@ -212,3 +212,11 @@ def test_default_gateway_config_sends_chat_to_the_mock_llm():
         assert provider["base_url"] == "http://mock-llm:11434/v1", name
         # The gateway answers with a fixed stub when this variable is empty.
         assert re.search(rf"^\s*- {provider['api_key_env']}=[^$\s]+$", gateway, re.M), name
+
+
+def test_mock_llm_claims_no_host_port():
+    # 11434 is Ollama's port. Publishing it sends the host's localhost:11434 to the mock.
+    compose = (REPO / "docker-compose.test.yml").read_text()
+    mock = re.search(r"^  mock-llm:\n(.*?)(?=^  [a-z])", compose, re.M | re.S)[1]
+
+    assert "ports:" not in mock

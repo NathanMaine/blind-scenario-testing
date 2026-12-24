@@ -349,9 +349,9 @@ example again and paste the hash in again. Each alias names a provider and a mod
 - **Ollama or another OpenAI-compatible server:** change the `mock` provider's
   `base_url` to your server (ending in `/v1`) and set each alias's `model` to a
   model it serves. For a server on this machine use `host.docker.internal`, not
-  `localhost`; the stack's mock already takes port 11434, Ollama's default. If
-  your server needs a key, set `api_key_env` to a variable of your own and add
-  that variable to the gateway's `environment` in `docker-compose.test.yml`.
+  `localhost`. If your server needs a key, set `api_key_env` to a variable of
+  your own and add that variable to the gateway's `environment` in
+  `docker-compose.test.yml`.
 
 The gateway answers with a fixed stub reply when the variable named by
 `api_key_env` is empty. Restart the stack after changing this file.
