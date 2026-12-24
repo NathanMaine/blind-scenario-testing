@@ -1,17 +1,17 @@
 # =============================================================================
 # Dark Factory — Digital Twin Stack for CMMC Expert Platform v3
 # =============================================================================
-# Builds the real platform containers and wires the gateway to Gemini 2.5 Pro.
-# The mock LLM is kept as a fallback healthcheck anchor.
+# Builds the real platform containers. The gateway uses the mock LLM unless your
+# gateway-test-config.json says otherwise (README Step 5).
 #
 # Usage:
-#   cp .env.example .env   # Configure secrets + PLATFORM_PATH + GEMINI_API_KEY
+#   cp .env.example .env   # Configure secrets + PLATFORM_PATH
 #   docker compose -f docker-compose.test.yml up -d --build
 # =============================================================================
 
 services:
   # ---------------------------------------------------------------------------
-  # Mock LLM — Ollama-compatible stub (healthcheck anchor)
+  # Mock LLM: the default model backend, canned replies
   # ---------------------------------------------------------------------------
   mock-llm:
     build: ./mock_llm
@@ -29,7 +29,7 @@ services:
 
   # ---------------------------------------------------------------------------
   # Governed LLM Gateway — Model-facing layer (port 18000 → 8000)
-  # Configured to route all model aliases to Gemini 2.5 Pro
+  # Model aliases are routed by gateway-test-config.json
   # ---------------------------------------------------------------------------
   gateway:
     build:
@@ -42,9 +42,11 @@ services:
       - GATEWAY_CONFIG=config/production.config.json
       - CUI_GATEWAY_API_KEY=${CUI_GATEWAY_API_KEY}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
+      # The mock needs no key, but the gateway stubs any provider whose key is empty.
+      - MOCK_LLM_API_KEY=mock-llm-needs-no-key
       - CUI_SKIP_FDE_CHECK=true
     volumes:
-      # Overlay the gateway config with our Gemini-pointed version
+      # Overlay the gateway config with your copy of the example
       - ./gateway-test-config.json:/app/config/production.config.json
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -94,7 +96,7 @@ services:
     networks:
       - test-net
 
-# Network — NOT internal (gateway needs to reach Gemini API over internet)
+# Network: NOT internal, so the gateway can reach a hosted model if configured
 networks:
   test-net:
     driver: bridge

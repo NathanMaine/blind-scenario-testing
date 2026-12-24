@@ -10,8 +10,9 @@ Customize responses.py with your own domain-specific keyword/response pairs.
 
 import time
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from responses import KEYWORD_RESPONSES, FALLBACK
+from sse import sse_events
 
 app = FastAPI(title="Mock LLM Server")
 
@@ -58,6 +59,12 @@ async def openai_chat(request: Request):
     body = await request.json()
     user_msg = _extract_user_message(body)
     response_text = _match_response(user_msg)
+
+    if body.get("stream"):
+        return StreamingResponse(
+            sse_events(response_text, body.get("model", "mock-model")),
+            media_type="text/event-stream",
+        )
 
     return JSONResponse({
         "id": "mock-completion-001",

@@ -200,3 +200,15 @@ def test_gateway_config_placeholder_holds_no_key_hash():
 
 def test_filled_gateway_config_cannot_be_committed_by_accident():
     assert "gateway-test-config.json" in (REPO / ".gitignore").read_text().splitlines()
+
+
+def test_default_gateway_config_sends_chat_to_the_mock_llm():
+    config = json.loads((REPO / "gateway-test-config.example.json").read_text())
+    compose = (REPO / "docker-compose.test.yml").read_text()
+    gateway = re.search(r"^  gateway:\n(.*?)(?=^  [a-z])", compose, re.M | re.S)[1]
+
+    for name, alias in config["aliases"].items():
+        provider = config["providers"][alias["provider"]]
+        assert provider["base_url"] == "http://mock-llm:11434/v1", name
+        # The gateway answers with a fixed stub when this variable is empty.
+        assert re.search(rf"^\s*- {provider['api_key_env']}=[^$\s]+$", gateway, re.M), name

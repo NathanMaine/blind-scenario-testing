@@ -1,5 +1,10 @@
 {
   "providers": {
+    "mock": {
+      "base_url": "http://mock-llm:11434/v1",
+      "api_key_env": "MOCK_LLM_API_KEY",
+      "default_model": "mock-model"
+    },
     "gemini": {
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "api_key_env": "GEMINI_API_KEY",
@@ -8,24 +13,24 @@
   },
   "aliases": {
     "default": {
-      "provider": "gemini",
-      "model": "gemini-2.5-pro-preview-05-06"
+      "provider": "mock",
+      "model": "mock-model"
     },
     "quick": {
-      "provider": "gemini",
-      "model": "gemini-2.5-pro-preview-05-06"
+      "provider": "mock",
+      "model": "mock-model"
     },
     "detailed": {
-      "provider": "gemini",
-      "model": "gemini-2.5-pro-preview-05-06"
+      "provider": "mock",
+      "model": "mock-model"
     },
     "analysis": {
-      "provider": "gemini",
-      "model": "gemini-2.5-pro-preview-05-06"
+      "provider": "mock",
+      "model": "mock-model"
     },
     "primary": {
-      "provider": "gemini",
-      "model": "gemini-2.5-pro-preview-05-06"
+      "provider": "mock",
+      "model": "mock-model"
     }
   },
   "rate_limit": {

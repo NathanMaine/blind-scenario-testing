@@ -2,8 +2,7 @@
 Keyword-matched responses for the mock LLM server.
 
 Adapted for CMMC Expert Platform v3 — includes compliance, security, and
-CUI-specific response patterns. Used as fallback when the gateway routes
-to the mock instead of Gemini.
+CUI-specific response patterns. The gateway routes here by default.
 
 Each entry is a tuple of (list_of_keywords, response_string).
 First matching entry wins. Keywords matched case-insensitively.

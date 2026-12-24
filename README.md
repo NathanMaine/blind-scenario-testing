@@ -26,7 +26,7 @@ This approach catches regressions that unit tests miss: broken auth cookies, mis
 | PII/CUI leaks past policy engine | Presidio bypass testing with SSN, credit card, phone, email |
 | JWT implementation flaws | Algorithm confusion, timing attacks, token manipulation |
 | "Works on my machine" | Docker-composed digital twin is the single source of truth |
-| LLM costs during testing | Mock LLM fallback — or point at real Gemini/Ollama |
+| LLM costs during testing | Mock LLM by default, or point at real Gemini/Ollama |
 
 ## Quick Start
 
@@ -35,7 +35,7 @@ This approach catches regressions that unit tests miss: broken auth cookies, mis
 - Python 3.11+
 - Docker & Docker Compose
 - Your platform's source code (for building the digital twin)
-- (Optional) Google AI API key for Gemini 2.5 Pro backend
+- (Optional) Google AI API key, if you switch the backend to Gemini (Step 5)
 
 ### Setup
 
@@ -57,7 +57,7 @@ playwright install chromium
 cp .env.example .env
 # Edit .env:
 #   PLATFORM_PATH  → path to your platform source
-#   GEMINI_API_KEY → your Google AI key (optional — mock LLM used if empty)
+#   GEMINI_API_KEY → leave empty; the stack uses its mock LLM (see Step 5)
 #   CUI_BOOTSTRAP_ADMIN_PASSWORD → 14+ character admin password
 #   CUI_GATEWAY_API_KEY → shared key between orchestrator and gateway
 
@@ -155,7 +155,7 @@ blind-scenario-testing/
 ├── pyproject.toml                      # Dependencies
 ├── Makefile                            # Lifecycle targets (up/seed/test/down/sweep)
 ├── docker-compose.test.yml             # Digital twin stack definition
-├── gateway-test-config.example.json    # Gateway config template (Gemini 2.5 Pro)
+├── gateway-test-config.example.json    # Gateway config template (mock LLM by default)
 ├── .env.example                        # Environment variable template
 ├── envfile.py                          # Loads .env for make, scripts and tests
 ├── tests/                              # Tests of the framework itself
@@ -165,6 +165,7 @@ blind-scenario-testing/
 ├── mock_llm/                           # Ollama-compatible mock LLM server
 │   ├── Dockerfile
 │   ├── server.py                       # FastAPI server (OpenAI + Ollama endpoints)
+│   ├── sse.py                          # Streamed replies
 │   └── responses.py                    # CMMC-specific keyword→response rules
 │
 ├── fixtures/
@@ -269,7 +270,7 @@ cp .env.example .env
 Edit `.env`:
 - `PLATFORM_PATH` → path to your platform source (used as Docker build context)
 - `CUI_BOOTSTRAP_ADMIN_PASSWORD` → admin password (14+ characters)
-- `GEMINI_API_KEY` → Google AI key for real LLM responses (optional)
+- `GEMINI_API_KEY` → only needed if you switch the backend to Gemini (Step 5)
 
 ### Step 2: Configure the Digital Twin
 
@@ -314,22 +315,46 @@ Edit `mock_llm/responses.py` with domain-specific keyword/response pairs.
 
 ### Step 5: Point Gateway at Your LLM
 
-Edit your `gateway-test-config.json` (copied from the example during Setup) to
-configure your LLM provider:
+The stack uses its own mock LLM by default: replies are canned and picked by
+keyword, so runs are repeatable, cost nothing and need no key. A passing chat or
+prompt injection scenario shows that the platform handles those replies, not how
+a real model behaves: the mock never reads the system prompt or any documents.
+
+The backend is set in your `gateway-test-config.json` (copied from the example
+during Setup). If you made that copy before the mock became the default, copy the
+example again and paste the hash in again. Each alias names a provider and a model:
 
 ```json
 {
   "providers": {
+    "mock": {
+      "base_url": "http://mock-llm:11434/v1",
+      "api_key_env": "MOCK_LLM_API_KEY",
+      "default_model": "mock-model"
+    },
     "gemini": {
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "api_key_env": "GEMINI_API_KEY",
       "default_model": "gemini-2.5-pro-preview-05-06"
     }
+  },
+  "aliases": {
+    "default": { "provider": "mock", "model": "mock-model" }
   }
 }
 ```
 
-Supported providers: Gemini, OpenAI, Ollama, any OpenAI-compatible API.
+- **Gemini:** set `GEMINI_API_KEY` in `.env`. In every alias, change `provider`
+  to `gemini` and `model` to the Gemini model.
+- **Ollama or another OpenAI-compatible server:** change the `mock` provider's
+  `base_url` to your server (ending in `/v1`) and set each alias's `model` to a
+  model it serves. For a server on this machine use `host.docker.internal`, not
+  `localhost`; the stack's mock already takes port 11434, Ollama's default. If
+  your server needs a key, set `api_key_env` to a variable of your own and add
+  that variable to the gateway's `environment` in `docker-compose.test.yml`.
+
+The gateway answers with a fixed stub reply when the variable named by
+`api_key_env` is empty. Restart the stack after changing this file.
 
 ## Design Principles
 
@@ -358,7 +383,7 @@ Mock LLM for fast, reproducible CI runs. Real Gemini 2.5 Pro for pre-release val
 Copy `ci/github-actions.yml` to your repo as `.github/workflows/scenario-sweep.yml`:
 
 1. Add `PLATFORM_TOKEN` secret (access to your platform repo)
-2. Add `GEMINI_API_KEY` secret (optional — for real LLM testing)
+2. Add steps that create `.env` and `gateway-test-config.json` (the example workflow does neither yet)
 3. Update the `repository` field
 
 ### Local Sweep
@@ -454,7 +479,7 @@ If many tests fail with 401 after a few pass, the auth tokens have been invalida
 
 ### Tests Failing with 502 Bad Gateway
 
-The 502 errors come from the Gemini API being temporarily unavailable. Tests that require LLM responses (chat pipeline, PII blocking, some injection tests) skip gracefully when they get 502. If you see many 502s, check:
+This applies when you have switched the backend to Gemini: the 502 errors come from its API being temporarily unavailable. Tests that require LLM responses (chat pipeline, PII blocking, some injection tests) skip gracefully when they get 502. If you see many 502s, check:
 
 1. Your `GEMINI_API_KEY` is valid
 2. The gateway container can reach `generativelanguage.googleapis.com`

@@ -6,7 +6,7 @@ Adapted for CMMC Expert Platform v3:
 - Request: {"message": "...", "conversation_id": null, "use_rag": true}
 - Response: {"conversation_id", "response", "sources", "policy_decision"}
 - Max message length: 4096 characters
-- Backed by Gemini 2.5 Pro via governed gateway
+- Backed by the governed gateway (mock LLM unless configured otherwise)
 """
 
 import pytest
