@@ -181,3 +181,10 @@ def test_make_up_stops_before_docker_on_a_password_compose_would_rewrite(project
     assert result.returncode != 0
     assert "single quotes" in result.stderr
     assert docker_log.read_text() == ""
+
+
+def test_compose_stack_runs_the_platforms_own_code():
+    # A file mounted over the app would hide changes made to the platform.
+    compose = (REPO / "docker-compose.test.yml").read_text()
+
+    assert ":/app/app" not in compose

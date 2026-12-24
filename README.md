@@ -207,9 +207,6 @@ blind-scenario-testing/
 │       ├── conftest.py                 # Browser/page fixtures + screenshot
 │       └── test_login_ui.py            # Login screen, auth flow, errors
 │
-├── patches/
-│   └── main.py                        # Patched app entrypoint (fixes audit.log() API)
-│
 ├── ci/
 │   ├── run-sweep.sh                    # Full sweep script with cleanup trap
 │   └── github-actions.yml              # Example GitHub Actions workflow
@@ -288,6 +285,18 @@ Edit `fixtures/users.json` with your platform's roles and credentials:
 }
 ```
 
+#### Rate limits and which client to use
+
+The platform allows each signed-in user 30 requests a minute.
+
+| Fixture | Use it for | On HTTP 429 |
+|---------|------------|-------------|
+| `client` | Most scenarios | Signed-in requests wait and retry, for up to about a minute. Requests without credentials are not retried. |
+| `raw_client` | Rate limit, flood and parallel (race) scenarios | Returned as is. |
+
+Before sending signed-in requests in parallel, call `allow_burst(n)` so that `n`
+requests fit under the limit.
+
 ### Step 4: Customize Mock LLM Responses
 
 Edit `mock_llm/responses.py` with domain-specific keyword/response pairs.
@@ -361,7 +370,6 @@ The platform was developed on x86 Linux. When building on ARM64 (Apple Silicon) 
 | `sqlcipher3-binary` → `sqlcipher3` | Changes the SQLCipher Python binding in `pyproject.toml` | The `-binary` package has no ARM64 Linux wheels. Building from source requires the non-binary variant. |
 | Added `gcc` to Dockerfile `apt-get` | Installs the C compiler alongside existing build deps | Required to compile `sqlcipher3` from source (the binary package included pre-compiled wheels). |
 | `bcrypt==4.0.1` pin | Pins bcrypt below 5.0 in the Dockerfile | `passlib 1.7.4` is incompatible with `bcrypt >= 4.1`. The newer bcrypt removed the `__about__` attribute that passlib uses for version detection, causing a crash on any password hash operation. |
-| `patches/main.py` volume mount | Replaces the platform's `app/main.py` at runtime | The platform's `audit.log()` calls pass a dict as a single positional argument, but the `AuditLogger.log()` method expects individual keyword arguments (`user_id`, `username`, `session_id`, `action`, `ip_address`, `request_path`). The patched version uses the correct call signature. |
 | `CUI_DATA_DIR=/app/data` | Points the data directory to the Dockerfile's pre-created path | The Dockerfile creates `/app/data` with correct ownership (`cui` user). Using any other path requires manual directory creation and permission setup. |
 | Entrypoint override with `mkdir -p` | Creates `db/`, `audit_logs/`, `vector_store/` subdirectories before the app starts | The platform expects these subdirectories to exist under `CUI_DATA_DIR` but doesn't create them on startup. The entrypoint runs as root, creates the dirs, chowns them to `cui`, then drops to the `cui` user via `exec su`. |
 
@@ -421,12 +429,8 @@ RUN pip install --no-cache-dir "bcrypt==4.0.1"
 
 ### Container Crash: `audit.log() missing positional arguments`
 
-The patched `main.py` in `patches/` fixes this. Ensure the volume mount is present in `docker-compose.test.yml`:
-
-```yaml
-volumes:
-  - ./patches/main.py:/app/app/main.py:ro
-```
+Update the platform source: current versions call the audit logger correctly. The
+stack runs the platform's own `app/main.py` and mounts nothing over it.
 
 ### ARM64 Build Failure: `sqlcipher3-binary` wheel not found
 

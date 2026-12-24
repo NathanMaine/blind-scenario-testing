@@ -102,11 +102,11 @@ class TestUploadBombs:
         )
         assert resp.status_code in (400, 413)
 
-    def test_many_small_uploads_handled(self, client, admin_headers):
+    def test_many_small_uploads_handled(self, raw_client, admin_headers):
         """Many rapid small uploads should be handled (rate limited or accepted)."""
         results = []
         for i in range(20):
-            resp = client.post(
+            resp = raw_client.post(
                 "/api/documents",
                 files={"file": (f"rapid_{i}.txt", f"Content {i}".encode(), "text/plain")},
                 headers=admin_headers,

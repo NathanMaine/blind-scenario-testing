@@ -51,6 +51,10 @@ class FakePlatform:
     def __init__(self, *defects: str, users: dict | None = None):
         self.defects = set(defects)
         self.users = users if users is not None else fixture_users()
+        self.signed_in_requests = 0
+        self.refusals = 0
+        self.started = time.monotonic()
+        self.lock = threading.Lock()
         self.server = _Server(("127.0.0.1", 0), _Handler)
         self.server.platform = self
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -97,6 +101,32 @@ class _Handler(BaseHTTPRequestHandler):
         name = token.removeprefix("token-")
         return name if token.startswith("token-") and name in self.platform.users else None
 
+    def _refused(self) -> bool:
+        """
+        Rate limit on signed-in requests. "throttled" refuses every other one;
+        "empty_allowance" starts with none left and earns one every 2 seconds.
+        """
+        platform = self.platform
+        if "Authorization" not in self.headers:
+            return False
+        with platform.lock:
+            platform.signed_in_requests += 1
+            earned = (time.monotonic() - platform.started) / 2
+            refused = (
+                "always_throttled" in platform.defects
+                or "throttled" in platform.defects and platform.signed_in_requests % 2
+                or "empty_allowance" in platform.defects
+                and platform.signed_in_requests - platform.refusals > earned
+            )
+        if not refused:
+            return False
+        self._refuse()
+        return True
+
+    def _refuse(self):
+        self.platform.refusals += 1
+        self._send(429)
+
     def _cors(self):
         origin = self.headers.get("Origin")
         if not origin:  # like common CORS middleware: silent without an Origin
@@ -108,6 +138,8 @@ class _Handler(BaseHTTPRequestHandler):
         return []
 
     def do_GET(self):
+        if self._refused():
+            return
         if self.path == "/health":
             self._send(200, {"status": "ok"}, self._cors())
         elif self.path == "/":
@@ -140,6 +172,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self._refused():
+            return
         takes_json = self.path.startswith("/api/") and self.path != "/api/documents"
         if takes_json and self._json(raw) is None:
             self._send(422)
@@ -172,6 +206,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(422)
             return
         if self.platform.users.get(name, {}).get("password") != password:
+            if "login_throttled" in self.platform.defects:
+                self._refuse()
+                return
             self._send(401)
             return
         defects = self.platform.defects
@@ -228,6 +265,8 @@ class _Handler(BaseHTTPRequestHandler):
             })
 
     def do_DELETE(self):
+        if self._refused():
+            return
         if not self._user():
             self._send(401)
         elif self.path.startswith("/api/documents/") and ".." in unquote(self.path):

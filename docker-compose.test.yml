@@ -79,8 +79,6 @@ services:
       - CUI_SKIP_DB_ENCRYPTION=true
       - CUI_SKIP_AUDIT_ENCRYPTION=true
       - CUI_SKIP_CHROMADB_ENCRYPTION=true
-    volumes:
-      - ./patches/main.py:/app/app/main.py:ro
     user: "0:0"
     entrypoint:
       - /bin/sh

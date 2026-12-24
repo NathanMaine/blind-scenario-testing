@@ -35,17 +35,20 @@ class TestAuthRaceConditions:
         assert not unexpected, \
             f"Unexpected statuses during parallel login: {unexpected}"
 
-    def test_parallel_user_creation_no_duplicates(self, client, admin_headers):
+    def test_parallel_user_creation_no_duplicates(
+        self, raw_client, admin_headers, allow_burst,
+    ):
         """Creating the same user in parallel should not create duplicates."""
         username = f"race_{uuid.uuid4().hex[:6]}"
 
         def create():
-            return client.post("/api/auth/users", json={
+            return raw_client.post("/api/auth/users", json={
                 "username": username,
                 "password": "RaceCondition14chars!",
                 "role": "viewer",
             }, headers=admin_headers)
 
+        allow_burst(5)
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
             futures = [pool.submit(create) for _ in range(5)]
             results = [f.result() for f in futures]
@@ -57,12 +60,16 @@ class TestAuthRaceConditions:
         assert success_count <= 1, \
             f"Multiple parallel creates succeeded: {statuses}"
         assert success_count + conflict_count + statuses.count(429) == len(statuses)
+        if 429 in statuses:
+            pytest.skip(f"Rate limited, so the race was not exercised: {statuses}")
 
 
 class TestSessionRaceConditions:
     """Race conditions in session management."""
 
-    def test_parallel_logout_no_crash(self, client, admin_credentials):
+    def test_parallel_logout_no_crash(
+        self, client, raw_client, admin_credentials, allow_burst,
+    ):
         """Logging out the same session in parallel should not crash."""
         # Login
         login_resp = client.post("/api/auth/login", json=admin_credentials)
@@ -72,8 +79,9 @@ class TestSessionRaceConditions:
         headers = {"Authorization": f"Bearer {token}"}
 
         def logout():
-            return client.post("/api/auth/logout", headers=headers)
+            return raw_client.post("/api/auth/logout", headers=headers)
 
+        allow_burst(5)
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
             futures = [pool.submit(logout) for _ in range(5)]
             results = [f.result() for f in futures]
@@ -82,6 +90,8 @@ class TestSessionRaceConditions:
         # Should be 200 or 401 — never 500
         assert 500 not in statuses, \
             f"Server error during parallel logout: {statuses}"
+        if 429 in statuses:
+            pytest.skip(f"Rate limited, so the race was not exercised: {statuses}")
 
     def test_use_token_during_password_change(self, client, admin_headers):
         """Using a token while password change is in-flight — race condition."""
@@ -131,17 +141,20 @@ class TestSessionRaceConditions:
 class TestDocumentRaceConditions:
     """Race conditions in document operations."""
 
-    def test_parallel_upload_same_filename(self, client, admin_headers):
+    def test_parallel_upload_same_filename(
+        self, raw_client, admin_headers, allow_burst,
+    ):
         """Uploading the same filename in parallel should not corrupt data."""
         filename = f"race_{uuid.uuid4().hex[:6]}.txt"
 
         def upload(i):
-            return client.post(
+            return raw_client.post(
                 "/api/documents",
                 files={"file": (filename, f"Content version {i}".encode(), "text/plain")},
                 headers=admin_headers,
             )
 
+        allow_burst(5)
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
             futures = [pool.submit(upload, i) for i in range(5)]
             results = [f.result() for f in futures]
@@ -150,3 +163,5 @@ class TestDocumentRaceConditions:
         # Should not have server errors
         assert 500 not in statuses, \
             f"Server error during parallel upload: {statuses}"
+        if 429 in statuses:
+            pytest.skip(f"Rate limited, so the race was not exercised: {statuses}")
