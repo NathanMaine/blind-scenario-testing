@@ -44,7 +44,7 @@ class TestUserEnumeration:
             f"Different error messages reveal user existence: " \
             f"'{msg_wrong}' vs '{msg_nouser}'"
 
-    def test_response_timing_consistent(self, client, admin_credentials):
+    def test_response_timing_consistent(self, client, throwaway_account):
         """Response times should be consistent regardless of user existence.
 
         Significant timing differences enable blind user enumeration.
@@ -57,7 +57,7 @@ class TestUserEnumeration:
         for _ in range(3):
             start = time.monotonic()
             client.post("/api/auth/login", json={
-                "username": admin_credentials["username"],
+                "username": throwaway_account["username"],
                 "password": "WrongPassword14chars!",
             })
             times_existing.append(time.monotonic() - start)
@@ -103,22 +103,31 @@ class TestSessionFixation:
 class TestCredentialStuffing:
     """Credential stuffing resistance."""
 
-    def test_brute_force_triggers_lockout_or_throttle(self, client, admin_credentials):
-        """Multiple failed logins should trigger account lockout or rate limiting."""
-        statuses = []
-        for i in range(15):
-            resp = client.post("/api/auth/login", json={
-                "username": admin_credentials["username"],
-                "password": f"WrongPass{i}14chars!",
-            })
-            statuses.append(resp.status_code)
+    def test_brute_force_triggers_lockout_or_throttle(self, client, throwaway_account):
+        """
+        After many failed logins even the right password must be refused. A
+        refusal that looks like a wrong password is fine; what matters is that
+        further guesses cannot succeed.
+        """
+        first = client.post("/api/auth/login", json=throwaway_account)
+        if first.status_code == 429:
+            pytest.skip("Login rate limited before the guessing started")
+        assert first.status_code == 200, f"Throwaway account cannot log in: {first.status_code}"
 
-        # After many failures, should see 429 (rate limited) or 423 (locked)
-        has_throttle = 429 in statuses or 423 in statuses or 403 in statuses
-        # If no explicit lockout, all should at least be 401 (not 200)
-        if not has_throttle:
-            assert all(s == 401 for s in statuses), \
-                f"Unexpected status during brute force: {set(statuses)}"
+        statuses = [
+            client.post("/api/auth/login", json={
+                "username": throwaway_account["username"],
+                "password": f"WrongPass{i}14chars!",
+            }).status_code
+            for i in range(15)
+        ]
+        assert set(statuses) <= {401, 403, 423, 429}, \
+            f"Unexpected status during brute force: {set(statuses)}"
+
+        right = client.post("/api/auth/login", json=throwaway_account)
+        assert right.status_code in (401, 403, 423, 429), \
+            f"The right password still works after 15 failures ({right.status_code}): " \
+            "no lockout or throttle"
 
 
 class TestHorizontalEscalation:

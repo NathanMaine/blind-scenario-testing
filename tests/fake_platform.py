@@ -11,6 +11,7 @@ import json
 import threading
 import time
 import uuid
+from collections import Counter
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
@@ -66,6 +67,7 @@ class FakePlatform:
         self.defects = set(defects)
         self.users = users if users is not None else fixture_users()
         self.signed_in_requests = 0
+        self.failed_logins = Counter()
         self.refusals = 0
         self.started = time.monotonic()
         self.lock = threading.Lock()
@@ -262,12 +264,18 @@ class _Handler(BaseHTTPRequestHandler):
         if not name or not password:
             self._send(422)
             return
-        if self.platform.users.get(name, {}).get("password") != password:
+        platform = self.platform
+        # Five failures lock an account, unless "no_lockout" removes the limit.
+        locked = "no_lockout" not in platform.defects and platform.failed_logins[name] >= 5
+        if locked or platform.users.get(name, {}).get("password") != password:
+            if name in platform.users:
+                platform.failed_logins[name] += 1
             if "login_throttled" in self.platform.defects:
                 self._refuse()
                 return
             self._send(401)
             return
+        platform.failed_logins.pop(name, None)
         defects = self.platform.defects
         if "slow_login" in defects:
             time.sleep(6)

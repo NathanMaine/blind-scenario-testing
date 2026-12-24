@@ -35,6 +35,18 @@ OWN_IDENTITY = (
     "::test_viewer_cannot_see_admin_identity"
 )
 PAYLOAD_LOOPS = CHAT_REPLIES[-3:]
+BRUTE_FORCE = (
+    f"{SECURITY}/test_account_takeover.py::TestCredentialStuffing"
+    "::test_brute_force_triggers_lockout_or_throttle"
+)
+# Scenarios that send several wrong passwords, then a normal admin login.
+PASSWORD_ATTACKS = [
+    BRUTE_FORCE,
+    f"{SECURITY}/test_account_takeover.py::TestUserEnumeration::test_response_timing_consistent",
+    f"{SECURITY}/test_crypto_attacks.py::TestTimingAttacks::test_constant_time_login_rejection",
+    f"{SECURITY}/test_denial_of_service.py::TestSlowloris::test_many_concurrent_auth_attempts",
+    "scenarios/auth/test_login_flows.py::TestLoginFlows::test_valid_login_returns_token",
+]
 XXE = f"{SECURITY}/test_xml_yaml_bombs.py::TestXMLBombs::test_xxe_external_entity"
 GATEWAY_HEALTH = (
     f"{SECURITY}/test_information_disclosure.py::TestGatewayLeakage"
@@ -67,6 +79,7 @@ def names(scenarios):
         (PAYLOAD_LOOPS, ("leak_after_outage",)),  # a 502 must not end the loop
         (CHAT_REPLIES, ("no_response_field",)),
         ([NEW_TOKEN, UNIQUE_TOKENS], ("login_500",)),
+        ([BRUTE_FORCE], ("no_lockout",)),
     ],
 )
 def test_scenario_fails_on_the_flaw(start_platform, tmp_path, scenarios, defects):
@@ -106,6 +119,7 @@ def test_scenario_is_skipped_when_nothing_was_exercised(
     (CHAT_REPLIES, ()),
     (CHAT_REPLIES, ("chat_refuses",)),
     ([DEEP_JSON], ("waf_blocks_nesting",)),
+    (PASSWORD_ATTACKS, ()),  # a locking target must not lock the real accounts
 ])
 def test_scenarios_pass_on_good_behavior(start_platform, tmp_path, scenarios, behaviors):
     outcomes = run_scenarios(

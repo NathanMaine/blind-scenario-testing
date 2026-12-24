@@ -11,6 +11,9 @@ Adapted for CMMC Expert Platform v3:
 import json
 import os
 import pytest
+import secrets
+import uuid
+
 import httpx
 
 from envfile import load_env_file
@@ -54,6 +57,19 @@ def admin_token(client, admin_credentials) -> str:
 @pytest.fixture(scope="module")
 def admin_headers(admin_token) -> dict:
     return {"Authorization": f"Bearer {admin_token}"}
+
+
+@pytest.fixture
+def throwaway_account(client, admin_headers) -> dict:
+    """
+    A new viewer account for scenarios that send several wrong passwords. A
+    platform that locks accounts would otherwise lock the ones the other
+    scenarios sign in with.
+    """
+    account = {"username": f"target_{uuid.uuid4().hex[:8]}", "password": secrets.token_urlsafe(24)}
+    resp = client.post("/api/auth/users", json={**account, "role": "viewer"}, headers=admin_headers)
+    assert resp.status_code in (200, 201), f"Could not create a throwaway account: {resp.status_code}"
+    return account
 
 
 # -- Chat replies -------------------------------------------------------------

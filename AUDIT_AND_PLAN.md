@@ -218,7 +218,7 @@ Deferred, highest first: F-33, F-16, F-18, F-21, F-34, F-17, F-22, F-23, F-24, F
 | OD-2, OD-3 | Still open (section 5). |
 | OD-6 | The PII and prompt scenarios skip on 502, which a black-box test cannot tell from an outage. Decide whether a 502 for the message, while a clean message succeeds, should count as stopped. |
 | OD-7 | `test_crlf_in_header_value` can only skip, because the HTTP client will not send CR/LF in a header. Delete it or rewrite it. |
-| OD-5 | `test_brute_force_triggers_lockout_or_throttle` passes when 15 failed logins are all answered 401, although its name requires a lockout or throttle. The code comment shows this is deliberate. Decide whether to require one. A lockout on the admin account would also affect later scenarios, so a throwaway account would be needed. |
+| OD-5 | Resolved: `test_brute_force_triggers_lockout_or_throttle` now requires the right password to be refused after 15 failures. Scenarios that send several wrong passwords use throwaway accounts, so a lockout cannot lock the accounts other scenarios use. |
 
 ### 9.5 Final Health
 

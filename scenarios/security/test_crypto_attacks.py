@@ -18,7 +18,7 @@ pytestmark = pytest.mark.security
 class TestTimingAttacks:
     """Timing side-channel attacks on authentication."""
 
-    def test_constant_time_login_rejection(self, client, admin_credentials):
+    def test_constant_time_login_rejection(self, client, throwaway_account):
         """Login rejection should take similar time for valid vs invalid usernames.
 
         A significant timing difference would reveal which usernames exist
@@ -31,7 +31,7 @@ class TestTimingAttacks:
             # Valid username, wrong password
             start = time.monotonic()
             client.post("/api/auth/login", json={
-                "username": admin_credentials["username"],
+                "username": throwaway_account["username"],
                 "password": "WrongPassword14chars!",
             })
             valid_user_times.append(time.monotonic() - start)

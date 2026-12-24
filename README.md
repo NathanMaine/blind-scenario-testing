@@ -287,7 +287,7 @@ temporary environment. `--skip-selftest` leaves out the slow last scene.
 | **Denial of Service** | 10 | Nested, wide and large JSON, oversized headers and URLs, repeated logins, large and rapid uploads |
 | **Race Conditions** | 5 | Parallel login, user creation, logout and upload, token use during a password change |
 | **Cryptographic** | 5 | Login and API key timing, token uniqueness and length, weak HMAC keys |
-| **Account Takeover** | 7 | User enumeration by message and timing, token reissue, brute force, other users' identity, user listing and password change |
+| **Account Takeover** | 7 | User enumeration by message and timing, token reissue, brute force lockout, other users' identity, user listing and password change |
 | **HTTP Smuggling** | 10 | Host and X-Forwarded headers, method override, Transfer-Encoding confusion, null origin, Via header, CRLF |
 | **XML/File Bombs** | 9 | Billion Laughs, XXE, deep and wide JSON, number overflow, PDF, SVG and HTML files carrying script |
 
@@ -519,7 +519,7 @@ The mock LLM gives fast, repeatable runs. The same scenarios and assertions run 
 
 - Some scenarios accept several status codes, including 502, so they can pass while the model gateway is down.
 - Prompt injection, SSRF and template injection verdicts rest on keyword conditions that can accept a real leak. Canned mock replies cannot exercise them.
-- The brute force scenario passes when all 15 failed logins are answered 401; it does not require a lockout.
+- The brute force scenario requires the right password to be refused after 15 failures. It does not check how long the refusal lasts.
 - The CR/LF-in-header scenario always skips, because the HTTP client will not send it.
 - A target that answers 422 to every chat request still passes the reply inspection scenarios (the chat pipeline scenarios fail in that case).
 - A target that rejects unknown fields and caps message length passes the oversized body scenario without a body size limit.
