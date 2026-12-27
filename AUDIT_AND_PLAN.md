@@ -376,4 +376,20 @@ New finding:
 
 | ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification |
 |---|---|---|---|---|---|---|---|
-| F-41 | P1 | OPEN | False green | `test_idor.py:44-52` | `test_random_conversation_id_rejected` passes on a target with no conversation endpoint, because every request returns 404. It is one of the 148 passes. | Skip unless the target can be shown to serve a conversation to its owner | Reference target without the endpoint |
+| F-41 | P1 | COMPLETED (section 13) | False green | `test_idor.py:44-52` | `test_random_conversation_id_rejected` passes on a target with no conversation endpoint, because every request returns 404. It is one of the 148 passes. | Skip unless the target can be shown to serve a conversation to its owner | Reference target without the endpoint |
+
+## 13. F-41 Fixed (2026-12-27)
+
+The random conversation ID scenario now passes only when the target refuses the random ID and also serves a conversation back to its owner. Both conversation scenarios share that control (`_own_conversation_url` in `scenarios/authz/test_idor.py`). The refusal is asserted first, so data returned for a random ID still fails when no control is possible.
+
+| Check | Result |
+|---|---|
+| New self-test on the old scenario | Failed: the scenario passed against a target with no conversation endpoint |
+| `make selftest` equivalent after the fix | `142 passed in 213.32s` |
+| `ruff check` on the three edited Python files | `All checks passed!` |
+| `test_idor.py` against the live stack from section 12 | 3 passed, 2 skipped (both conversation scenarios) |
+| Independent read-only review of the diff | No defects found. It ran no tests |
+
+The full live suite was not re-run. Section 12 recorded 148 passed and 3 skipped before this change. The same target is now expected to give 147 passed and 4 skipped (derived from the `test_idor.py` run, not observed).
+
+F-40 is the same class of false green and is still open.

@@ -227,6 +227,8 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 role = self.platform.users[user]["role"]
                 self._send(200, {"username": user, "role": role})
+        elif self.path.startswith("/api/chat/conversations/") and "any_conversation_readable" in defects:
+            self._send(200)
         elif self.path == "/api/chat/conversations/c-1" and (
             "conversations" in defects or "conversation_leak" in defects
         ):

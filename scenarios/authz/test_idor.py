@@ -13,27 +13,34 @@ import pytest
 pytestmark = pytest.mark.authz
 
 
+def _own_conversation_url(client, admin_headers) -> str:
+    """URL of a conversation its owner can read back, or skip.
+
+    A target with no such endpoint answers 404 to everyone, so a refusal there
+    shows nothing.
+    """
+    chat_resp = client.post("/api/chat", json={
+        "message": "CMMC Level 2 overview for IDOR test",
+    }, headers=admin_headers)
+    if chat_resp.status_code != 200:
+        pytest.skip("Could not create admin conversation")
+
+    conversation_id = chat_resp.json().get("conversation_id")
+    if not conversation_id:
+        pytest.skip("No conversation_id in response")
+
+    url = f"/api/chat/conversations/{conversation_id}"
+    if client.get(url, headers=admin_headers).status_code != 200:
+        pytest.skip("The owner cannot read the conversation back, so access was not tested")
+    return url
+
+
 class TestConversationIDOR:
     """Cross-user conversation access attempts."""
 
     def test_viewer_cannot_access_admin_conversation(self, client, admin_headers, viewer_headers):
         """Viewer should not access conversations created by admin."""
-        # Admin creates a conversation
-        chat_resp = client.post("/api/chat", json={
-            "message": "CMMC Level 2 overview for IDOR test",
-        }, headers=admin_headers)
-        if chat_resp.status_code != 200:
-            pytest.skip("Could not create admin conversation")
-
-        data = chat_resp.json()
-        conversation_id = data.get("conversation_id")
-        if not conversation_id:
-            pytest.skip("No conversation_id in response")
-
-        # A 404 for the viewer means nothing unless the owner can read it.
-        url = f"/api/chat/conversations/{conversation_id}"
-        if client.get(url, headers=admin_headers).status_code != 200:
-            pytest.skip("The owner cannot read the conversation back, so access was not tested")
+        url = _own_conversation_url(client, admin_headers)
 
         # Viewer tries to access admin's conversation
         viewer_resp = client.get(url, headers=viewer_headers)
@@ -49,6 +56,7 @@ class TestConversationIDOR:
         )
         assert resp.status_code in (404, 403), \
             f"Random conversation ID returned status {resp.status_code}"
+        _own_conversation_url(client, admin_headers)  # skips if the refusal shows nothing
 
 
 class TestDocumentIDOR:

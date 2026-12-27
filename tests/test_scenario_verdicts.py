@@ -74,6 +74,10 @@ CONVERSATION = (
     "scenarios/authz/test_idor.py::TestConversationIDOR"
     "::test_viewer_cannot_access_admin_conversation"
 )
+RANDOM_CONVERSATION = (
+    "scenarios/authz/test_idor.py::TestConversationIDOR"
+    "::test_random_conversation_id_rejected"
+)
 
 
 def names(scenarios):
@@ -94,6 +98,9 @@ def names(scenarios):
         ([XXE], ("upload_500",)),
         ([GATEWAY_HEALTH], ("health_500",)),
         ([CONVERSATION], ("conversation_leak",)),
+        ([RANDOM_CONVERSATION], ("any_conversation_readable",)),
+        # Data for a random ID is a failure even if no real conversation can be made.
+        ([RANDOM_CONVERSATION], ("any_conversation_readable", "chat_500")),
         (PAYLOAD_LOOPS, ("leak_after_outage",)),  # a 502 must not end the loop
         (CHAT_REPLIES, ("no_response_field",)),
         ([NEW_TOKEN, UNIQUE_TOKENS], ("login_500",)),
@@ -130,7 +137,7 @@ def test_scenario_fails_on_the_flaw(start_platform, tmp_path, scenarios, defects
     (CHAT_REPLIES, "gateway_502"),
     ([CRLF_HEADER], "jwt_tokens"),  # the client will not send it
     ([JWT_TAMPER], "no_cookie"),  # opaque token, nothing to tamper with
-    ([CONVERSATION], "no_cookie"),  # no endpoint to read a conversation
+    ([CONVERSATION, RANDOM_CONVERSATION], "no_cookie"),  # no endpoint to read a conversation
     ([JWT_TAMPER], "dotted_tokens"),
     ([CRLF_PATH], "drops_encoded_crlf"),
     ([EXPIRED], "jwt_tokens"),  # no secret configured, so nothing can be signed
@@ -148,7 +155,7 @@ def test_scenario_is_skipped_when_nothing_was_exercised(
 @pytest.mark.parametrize("scenarios, behaviors", [
     (
         [JWT_TAMPER, CRLF_PATH, DEEP_JSON, NEW_TOKEN, UNIQUE_TOKENS, OWN_IDENTITY, XXE,
-         GATEWAY_HEALTH, CONVERSATION],
+         GATEWAY_HEALTH, CONVERSATION, RANDOM_CONVERSATION],
         ("jwt_tokens", "conversations"),
     ),
     (PII, ("blocks_chat",)),
