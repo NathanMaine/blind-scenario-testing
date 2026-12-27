@@ -223,6 +223,12 @@ make logs      # Tail container logs
 
 # Check the framework itself (no Docker or platform needed; needs Chromium)
 make selftest
+
+# Housekeeping
+make help          # List targets
+make check-config  # Check that the gateway config exists and is filled in
+make unpatch-deps  # Restore platform files after a killed build
+make clean         # unpatch-deps, then delete reports/ and caches
 ```
 
 `make sweep` tears the stack down even when a stage fails. `make seed` fails if a
@@ -323,6 +329,9 @@ blind-scenario-testing/
 ├── gateway-test-config.example.json    # Gateway config template (mock LLM by default)
 ├── .env.example                        # Environment variable template
 ├── envfile.py                          # Loads .env for make, scripts and tests
+├── HANDOFF_STATE.md                    # Where work paused and what to do next
+├── AUDIT_AND_PLAN.md                   # Audit history and deferred findings
+├── LICENSE
 ├── tests/                              # Tests of the framework itself, and the reference target
 │
 ├── mock_llm/                           # Mock LLM server
@@ -492,7 +501,8 @@ a real model behaves: the mock never reads the system prompt or any documents.
 
 The backend is set in your `gateway-test-config.json` (copied from the example
 during Setup). If you made that copy before the mock became the default, copy the
-example again and paste the hash in again. Each alias names a provider and a model:
+example again and paste the hash in again. Each alias names a provider and a model
+(abridged: the example file defines five aliases and more settings):
 
 ```json
 {
@@ -556,12 +566,14 @@ The mock LLM gives fast, repeatable runs. The same scenarios and assertions run 
 
 ## CI Integration
 
-### GitHub Actions
+### GitHub Actions [PARTIAL]
+
+The example workflow does not run as written and has never been run: it creates no `.env` or `gateway-test-config.json`, so `make up` stops at the config check.
 
 Copy `ci/github-actions.yml` to your repo as `.github/workflows/scenario-sweep.yml`:
 
 1. Add `PLATFORM_TOKEN` secret (access to your platform repo)
-2. Add steps that create `.env` and `gateway-test-config.json` (the example workflow does neither yet)
+2. Add steps that create `.env` and `gateway-test-config.json`
 3. Update the `repository` field
 
 ### Local Sweep
@@ -581,6 +593,8 @@ Earlier versions used `*.bak`; if a build of theirs was killed, restore those by
 ### Why Patches Are Needed
 
 The platform was developed on x86 Linux. When building on ARM64 (Apple Silicon) or with newer Python package versions, several issues surface.
+
+Which patches change anything depends on your platform source. If it already depends on `sqlcipher3` and its orchestrator Dockerfile does not install `libsqlcipher-dev`, only the `bcrypt` pin changes a file. `make up` still prints `Patched Dockerfile: added gcc` in that case.
 
 ### Patch Details
 
@@ -620,7 +634,8 @@ entrypoint:
   - |
     mkdir -p /app/data/db /app/data/audit_logs /app/data/vector_store
     chown -R cui:cui /app/data
-    exec su -s /bin/sh cui -c 'python -m uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1'
+    pip install --quiet 'bcrypt==4.0.1' 2>/dev/null
+    exec su -s /bin/sh cui -c 'python -m uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1 --no-access-log'
 ```
 
 ### Container Crash: `ValueError` in password hashing

@@ -343,3 +343,11 @@ Residual limits:
 
 - The port binding was confirmed on newly created containers: both published ports listen on `127.0.0.1` only, with 148 scenarios passed and 3 skipped.
 - Secret checks compare text, so an encoded or paraphrased leak passes.
+
+## 11. Status at Pause (2026-12-27)
+
+No code changed in this entry. Resume from `HANDOFF_STATE.md`.
+
+- OD-1 is resolved: the two copies were reconciled and this repository's `main` is canonical. An older clone may still sit untracked inside the working folder.
+- OD-4 is resolved: the chat pipeline scenarios assert the response envelope fields (section 9).
+- Still open: OD-2, OD-6, OD-7, F-38, F-33 (keyword conditions), F-25, F-16, F-34, F-40, F-39, F-17, F-22, F-23, F-24, F-26.

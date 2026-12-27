@@ -9,7 +9,8 @@
 #
 # Usage:
 #   cp .env.example .env   # Configure secrets + PLATFORM_PATH
-#   docker compose -f docker-compose.test.yml up -d --build
+#   make up                # Checks the gateway config and applies the build
+#                          # patches, which plain `docker compose up` skips
 # =============================================================================
 
 services:
