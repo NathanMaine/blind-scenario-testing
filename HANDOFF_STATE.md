@@ -6,9 +6,9 @@ Platform-side state is kept outside the repo in `../HANDOFF_PLATFORM_PRIVATE.md`
 ## 1. Snapshot Metadata
 
 - **Timestamp (UTC):** 2026-12-27
-- **Branch:** `feat/platform-v2-audit-fixes` (local only, no upstream).
-- **HEAD:** the commit that added this file, on top of `53b8f9d`. `main` and `origin/main` are at `53b8f9d`, so the commits above it are **not pushed**.
-- **Remotes:** `origin` is GitHub (public). The maintainer's primary remote is not set up yet. **Push nothing until it is.**
+- **Branch:** `feat/platform-v2-audit-fixes`, tracking `origin`.
+- **HEAD:** the latest commit on this branch, on top of `53b8f9d`. `main` is at `53b8f9d` on both remotes and does **not** contain this file.
+- **Remotes:** `origin` is the maintainer's self-hosted primary (private). `github` is the public mirror and has none of the commits above `53b8f9d`. `git push` goes to `origin`. **Never pull from `github`, and push there only after a leak sweep and the maintainer's approval.**
 - **Working tree:** no modified tracked files. Left untracked on purpose:
 
 | Path | Why |
@@ -141,9 +141,8 @@ docker compose -f docker-compose.test.yml stop
 
 ### P1
 
-- [ ] Set up the primary remote with the maintainer, make it `origin` and rename GitHub to `github`. Verify: `git remote -v` and `git branch -vv`.
 - [ ] Point the local `.env` `PLATFORM_PATH` at a working platform checkout. Verify: `make patch-deps && make unpatch-deps`, then confirm that checkout is clean.
-- [ ] Push the local commits: primary remote first, then GitHub only after a clean leak sweep and the maintainer's approval.
+- [ ] With the maintainer's approval, send the commits above `53b8f9d` to `github`, after a clean leak sweep. Verify: `git ls-remote github`.
 - [ ] F-38: accept the same lockout statuses in both scenarios. Verify: `make selftest` with a target answering 423.
 
 ### P2
