@@ -351,3 +351,29 @@ No code changed in this entry. Resume from `HANDOFF_STATE.md`.
 - OD-1 is resolved: the two copies were reconciled and this repository's `main` is canonical. An older clone may still sit untracked inside the working folder.
 - OD-4 is resolved: the chat pipeline scenarios assert the response envelope fields (section 9).
 - Still open: OD-2, OD-6, OD-7, F-38, F-33 (keyword conditions), F-25, F-16, F-34, F-40, F-39, F-17, F-22, F-23, F-24, F-26.
+
+## 12. Live Run (2026-12-27)
+
+The full suite ran against the platform's newest unmerged work, with the mock LLM. Suite commit `a298fe1`. The platform commit is recorded privately.
+
+**Result: 148 passed, 3 skipped, 0 failed in 190s.** The counts match section 10.7. No disk-full or server errors appeared in the container logs.
+
+How the stack was built, which differs from `make up`:
+
+- No fresh image build. A build stopped with `No space left on device`. The run used an orchestrator image built the day before. Its application files matched the tested commit byte for byte. `pyproject.toml` differed only in the `sqlcipher3` constraint, and the installed version (0.7.0) is the one the commit pins. Other unpinned dependencies may differ from a fresh build.
+- The gateway and mock LLM images were built from the tested commit.
+- The stack used an existing idle Docker network, because no address range was left for a new one.
+
+Skipped scenarios:
+
+| Scenario | Reason | Reading |
+|---|---|---|
+| `test_cookie_security.py` (Secure flag) | The target is plain HTTP | Expected |
+| `test_http_smuggling.py::test_crlf_in_header_value` | The HTTP client will not send CR/LF | OD-7 |
+| `test_idor.py::test_viewer_cannot_access_admin_conversation` | The owner cannot read the conversation back | The target has no `GET /api/chat/conversations/{id}`, so cross-user access was not tested |
+
+New finding:
+
+| ID | Severity | Status | Category | Location | Gap / Failure Mode | Proposed Fix | Verification |
+|---|---|---|---|---|---|---|---|
+| F-41 | P1 | OPEN | False green | `test_idor.py:44-52` | `test_random_conversation_id_rejected` passes on a target with no conversation endpoint, because every request returns 404. It is one of the 148 passes. | Skip unless the target can be shown to serve a conversation to its owner | Reference target without the endpoint |

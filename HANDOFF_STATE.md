@@ -6,7 +6,7 @@ Platform-side state is kept outside the repo in `../HANDOFF_PLATFORM_PRIVATE.md`
 ## 1. Snapshot Metadata
 
 - **Timestamp (UTC):** 2026-12-27
-- **Branch:** `main` and `feat/platform-v2-audit-fixes` point to the same commit, both tracking `origin`.
+- **Branch:** work from `main`, which tracks `origin`. `feat/platform-v2-audit-fixes` may lag behind it.
 - **HEAD:** the latest commit on `origin/main`. Compare the two remotes with `git ls-remote origin` and `git ls-remote github`.
 - **Remotes:** `origin` is the maintainer's self-hosted primary (private). `github` is the public mirror and may lag behind. `git push` goes to `origin`. **Never pull from `github`, and push there only after a leak sweep and the maintainer's approval.**
 - **Working tree:** no modified tracked files. Left untracked on purpose:
@@ -31,12 +31,13 @@ Stashes: none.
 - Both published ports bind to `127.0.0.1` (`docker-compose.test.yml`).
 - Source patches back up to `*.bst-orig` and leave the platform's own `*.bak` files alone (`Makefile`).
 - Account lockout is required after repeated wrong passwords (`scenarios/security/test_account_takeover.py`).
-- Recorded, **not re-run today**: full live sweep against the mock LLM, 148 passed, 3 skipped (`AUDIT_AND_PLAN.md` section 10.7).
+- Full live run against the platform's newest unmerged work, mock LLM, 2026-12-27: 148 passed, 3 skipped, 0 failed. Run on an image built the day before with matching application code, not on a fresh build (`AUDIT_AND_PLAN.md` section 12).
 
 ### In flight
 
 - **No half-written code.**
-- **Unverified:** the suite has not been run against the platform's newest unmerged work.
+- **Unverified:** the full suite has not run against a freshly built image of that platform work.
+- **False green:** one of the 148 passes proves nothing on a target without a conversation endpoint (F-41).
 - **[PARTIAL]:** `ci/github-actions.yml` creates no `.env` or `gateway-test-config.json`, so `make up` stops at `check-config`. Never run.
 
 ## 3. Environment and Verification Baseline
@@ -62,9 +63,8 @@ Run on a clean `git archive HEAD` export, so no `.env` was loaded.
 | `ruff check --isolated --no-cache .` | `Found 1 error.` Unused `import httpx`, `scenarios/security/test_api_abuse.py:18` |
 | `mypy .` | `Found 13 errors in 5 files (checked 60 source files)`: `tests/`, `scripts/demo/`, `mock_llm/server.py` |
 | `bash -n ci/run-sweep.sh` | OK |
-| `make sweep` | **Not run.** `PLATFORM_PATH` is stale and the image build is slow. |
-
-Task 1 preparation was rehearsed on a scratch copy: `make check-config` and `docker compose config -q` pass. Nothing was built.
+| `make test` against a live stack | `148 passed, 3 skipped in 190.05s` (2026-12-27). Local report: `reports/live-2026-12-27.xml`, ignored by git |
+| `make up` | **Fails on this machine:** `No space left on device` during the orchestrator image build |
 
 ### Environment variables (names only)
 
@@ -83,6 +83,7 @@ Task 1 preparation was rehearsed on a scratch copy: `make check-config` and `doc
 ### Blockers
 
 - **`PLATFORM_PATH` in the local `.env` points to a directory that no longer exists.** `make up` stops with `has no orchestrator/Dockerfile`. A shell value overrides `.env`.
+- **Docker is out of disk space and network address ranges** on the maintainer's machine, mostly from earlier test runs. A fresh build fails until something is removed or the limit is raised. Removing anything needs the maintainer.
 - Stopped containers from an earlier run may still hold the fixed `dark-factory-*` names. A second stack needs the `container_name` lines removed from a copy.
 
 ### Do not touch / watch out
@@ -105,17 +106,29 @@ Task 1 preparation was rehearsed on a scratch copy: `make check-config` and `doc
 | OD-7 | `scenarios/security/test_http_smuggling.py:104` | Can only skip |
 | F-38 | `scenarios/security/test_denial_of_service.py:81` | Accepts only 401 or 429, so a 403 or 423 lockout fails |
 | F-25 | `scenarios/ui/test_login_ui.py:42` | Does not wait for a late form |
+| F-41 | `scenarios/authz/test_idor.py:44` | Passes when the conversation endpoint does not exist |
 
-Full backlog: `AUDIT_AND_PLAN.md` sections 10.5 and 11, and README "Known Limits".
+Full backlog: `AUDIT_AND_PLAN.md` sections 10.5, 11 and 12, and README "Known Limits".
 
 ## 5. Ordered Next Actions
 
 ### P0
 
-- [ ] **Task 1: run the full suite against the current platform and record the result.**
-  - **Goal:** A dated live result against a known platform commit, with every failure explained.
-  - **Files to edit:** `AUDIT_AND_PLAN.md` (record the result). Only if a failure is the suite's fault: `scenarios/**` or `docker-compose.test.yml`, with a matching case in `tests/`.
-  - **Steps:** clone the platform into a throwaway folder (branch and commit are in the private note), then from the repository root:
+- [ ] **Task 1: stop the random conversation ID scenario passing on a target with no conversation endpoint (F-41).**
+  - **Goal:** The scenario skips, with a reason, unless the target can show that it serves conversations. It still fails if a random ID returns data.
+  - **Files to edit:** `scenarios/authz/test_idor.py`, and a matching case in `tests/test_scenario_verdicts.py` (reference target: `tests/fake_platform.py`).
+  - **Acceptance:** a new self-test against a target without the endpoint sees the scenario skipped, it fails before the fix, and `make selftest` passes.
+
+### P1
+
+- [ ] Once Docker has room, repeat the full live run on a freshly built image (steps below). Compare with 148 passed, 3 skipped.
+- [ ] Point the local `.env` `PLATFORM_PATH` at a working platform checkout. Verify: `make patch-deps && make unpatch-deps`, then confirm that checkout is clean.
+- [ ] After new commits, update `github` only with the maintainer's approval and a clean leak sweep. Verify: `git ls-remote github`.
+- [ ] F-38: accept the same lockout statuses in both scenarios. Verify: `make selftest` with a target answering 423.
+
+### Running the full suite live
+
+Clone the platform into a throwaway folder (branch and commit are in the private note). Ports 18000 and 18080 must be free. From the repository root:
 
 ```bash
 source .venv/bin/activate
@@ -137,14 +150,6 @@ make up && make seed && make test
 docker compose -f docker-compose.test.yml stop
 ```
 
-  - **Acceptance:** `make test` exits 0 and every skip reason has been read, or each failure is traced to the platform or the suite. Compare with 148 passed, 3 skipped. Ports 18000 and 18080 must be free.
-
-### P1
-
-- [ ] Point the local `.env` `PLATFORM_PATH` at a working platform checkout. Verify: `make patch-deps && make unpatch-deps`, then confirm that checkout is clean.
-- [ ] After new commits, update `github` only with the maintainer's approval and a clean leak sweep. Verify: `git ls-remote github`.
-- [ ] F-38: accept the same lockout statuses in both scenarios. Verify: `make selftest` with a target answering 423.
-
 ### P2
 
 - [ ] Finish `ci/github-actions.yml` or remove it.
@@ -162,7 +167,7 @@ You are resuming work on this repository, a black-box scenario test suite.
    git status --short && git branch --show-current && git rev-parse HEAD
    source .venv/bin/activate && make selftest
    Report any difference from HANDOFF_STATE.md first.
-3. Then carry out Task 1 in section 5, using a throwaway copy and a throwaway platform clone.
+3. Then carry out Task 1 in section 5, test first.
 
 Rules: never open RELEASE-PREP.md, never run git add -A, never commit, push or open a pull request
 without explicit approval, never run make down or make sweep in the repository folder, never delete

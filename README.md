@@ -559,6 +559,7 @@ The mock LLM gives fast, repeatable runs. The same scenarios and assertions run 
 - The CR/LF-in-header scenario always skips, because the HTTP client will not send it.
 - The token entropy scenario requires a JWT, so a platform with opaque tokens fails it.
 - The parallel logout, upload and password change scenarios mainly check for HTTP 500, so a missing endpoint can pass them.
+- The random conversation ID scenario passes on a target with no conversation endpoint, because every request returns 404.
 - The login screen scenario does not wait for a form that renders late.
 - A target that answers 422 to every chat request still passes the reply inspection scenarios (the chat pipeline scenarios fail in that case).
 - A target that rejects unknown fields and caps message length passes the oversized body scenario without a body size limit.
