@@ -10,3 +10,20 @@ gateway-test-config.json
 *.log
 htmlcov/
 .coverage
+
+# Secrets, keys, local databases, editor state and build output
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
+.vscode/
+.idea/
+data/
+dist/
+build/
+RELEASE-PREP.md
