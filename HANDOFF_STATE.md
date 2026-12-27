@@ -6,8 +6,8 @@ Platform-side state is kept outside the repo in `../HANDOFF_PLATFORM_PRIVATE.md`
 ## 1. Snapshot Metadata
 
 - **Timestamp (UTC):** 2026-12-27
-- **Branch:** `feat/platform-v2-audit-fixes`, tracking `origin`.
-- **HEAD:** the latest commit on this branch, on top of `53b8f9d`. `main` is at `53b8f9d` on both remotes and does **not** contain this file.
+- **Branch:** `main` and `feat/platform-v2-audit-fixes` point to the same commit, both tracking `origin`.
+- **HEAD:** the latest commit on `origin/main`, on top of `53b8f9d`. `github/main` is still at `53b8f9d` and does not contain this file.
 - **Remotes:** `origin` is the maintainer's self-hosted primary (private). `github` is the public mirror and has none of the commits above `53b8f9d`. `git push` goes to `origin`. **Never pull from `github`, and push there only after a leak sweep and the maintainer's approval.**
 - **Working tree:** no modified tracked files. Left untracked on purpose:
 
